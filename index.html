@@ -67,7 +67,7 @@ details.op summary button{font-size:12px;padding:4px 10px;font-weight:400}
 <body>
 <div class="wrap">
   <header>
-    <h1>🎧 Разбор звонков <small class="muted" style="font-weight:400">v52</small></h1>
+    <h1>🎧 Разбор звонков <small class="muted" style="font-weight:400">v53</small></h1>
     <span style="display:flex;gap:8px"><button class="primary" id="btnFolder" title="Где хранится архив на компьютере">📂 Папка архива</button><button class="primary" id="btnArchive" title="Все прошлые разборы по дням">🗂 Архив</button><button id="btnSettings">⚙️ Настройки</button></span>
   </header>
 
@@ -116,6 +116,9 @@ details.op summary button{font-size:12px;padding:4px 10px;font-weight:400}
     <div class="row" style="margin-bottom:12px">
       <div><label>Язык звонка</label>
         <select id="lang"><option value="">Определить автоматически</option><option value="es">Испанский</option><option value="ru">Русский</option><option value="en">Английский</option></select></div>
+      <div><label>Расшифровка звука</label>
+        <select id="asr"><option value="auto">Авто: короткие — Groq, длинные — в браузере</option><option value="local">В браузере, точная (без лимитов)</option><option value="localfast">В браузере, быстрая (модель меньше)</option><option value="groq">Только Groq</option></select>
+        <div class="muted" id="asrInfo" style="font-size:12px;margin-top:3px"></div></div>
       <div><label>Линия / группа</label>
         <select id="line"><option value="ol">Общая линия (ОЛ, первая)</option><option value="base">Вторая линия — «База»</option><option value="fiz">Вторая линия — «Физика»</option><option value="in">Входящая линия</option></select></div>
       <div><label>Оператор (своя папка)</label>
@@ -252,6 +255,9 @@ $('btnSave').onclick = () => {
   $('settings').classList.add('hidden');
 };
 $('lang').onchange = () => LS.set('lang', $('lang').value);
+$('asr').value = LS.get('asr','auto'); if(!$('asr').value) $('asr').value='auto';
+$('asr').onchange = () => { LS.set('asr', $('asr').value); asrInfo(); };
+setTimeout(() => { try{ asrInfo(); }catch(e){} }, 0);
 $('line').value = LS.get('line','ol'); $('line').onchange = () => LS.set('line', $('line').value);
 const opName = () => ($('operator').value||'').trim() || 'Без имени';
 $('operator').value = LS.get('operator','');
@@ -419,6 +425,12 @@ const MAX_BYTES = 24*1024*1024, CHUNK_SEC = 600;
 async function splitAudio(file, force){
   if(file.size <= MAX_BYTES && !force) return [{blob:file, name:file.name, offset:0}];
   status('Длинная запись: режу её на части по 10 минут…', 3);
+  const mono = await decode16k(file), rate = 16000;
+  const parts = [], step = CHUNK_SEC*rate;
+  for(let i=0;i<mono.length;i+=step) parts.push({blob:wav(mono.subarray(i,i+step),rate), name:'part'+parts.length+'.wav', offset:i/rate});
+  return parts;
+}
+async function decode16k(file){
   const buf = await file.arrayBuffer();
   const rate = 16000; let ctx;
   try{ ctx = new (window.AudioContext||window.webkitAudioContext)({sampleRate:rate}); }catch(e){ ctx = new (window.AudioContext||window.webkitAudioContext)(); }
@@ -432,9 +444,7 @@ async function splitAudio(file, force){
     const src = off.createBufferSource(); src.buffer = decoded; src.connect(off.destination); src.start();
     mono = (await off.startRendering()).getChannelData(0);
   }
-  const parts = [], step = CHUNK_SEC*rate;
-  for(let i=0;i<mono.length;i+=step) parts.push({blob:wav(mono.subarray(i,i+step),rate), name:'part'+parts.length+'.wav', offset:i/rate});
-  return parts;
+  return mono;
 }
 function wav(samples, rate){
   const b = new ArrayBuffer(44+samples.length*2), v = new DataView(b);
@@ -447,8 +457,142 @@ function wav(samples, rate){
 }
 
 /* ---------- pipeline ---------- */
+/* ---------- расшифровка в браузере: Whisper (Transformers.js) на видеокарте, без лимитов Groq ---------- */
+const TJS_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js';
+const LOCAL_MODELS = {accurate:{id:'onnx-community/whisper-large-v3-turbo', name:'точная', mb:'≈1,1–1,5 ГБ'}, fast:{id:'onnx-community/whisper-small', name:'быстрая', mb:'≈250 МБ'}};
+const ASR_WORKER_SRC = `
+import { pipeline, env } from '${TJS_URL}';
+env.allowLocalModels = false;
+const LANG = {es:'spanish', ru:'russian', en:'english', it:'italian', pt:'portuguese'};
+let DIR = null;
+const keyName = k => String(k).replace(/^https?:\\/\\/[^/]+\\//,'').replace(/[^A-Za-z0-9._-]+/g,'_').slice(-180);
+async function sub(){ return DIR.getDirectoryHandle('zvonki_model', {create:true}); }
+const dirCache = {
+  async match(k){ if(!DIR || !/^https?:/.test(String(k))) return undefined;
+    try{ const f = await (await (await sub()).getFileHandle(keyName(k))).getFile(); if(!f.size) return undefined;
+      return new Response(f, {status:200, headers:{'content-length':String(f.size)}}); }catch(e){ return undefined; } },
+  async put(k, resp){ if(!DIR) return;
+    try{ const fh = await (await sub()).getFileHandle(keyName(k), {create:true}); const w = await fh.createWritable(); await w.write(await resp.blob()); await w.close(); }catch(e){} }
+};
+let gpu = null;
+async function hasGpu(){ if(gpu !== null) return gpu;
+  try{ const a = navigator.gpu && await navigator.gpu.requestAdapter(); gpu = a ? {f16:a.features.has('shader-f16')} : false; }catch(e){ gpu = false; } return gpu; }
+const pipes = {};
+async function getPipe(model, id, cpu){
+  const g = cpu ? false : await hasGpu(), device = g ? 'webgpu' : 'wasm', key = model+'|'+device;
+  if(!pipes[key]){
+    const files = {};
+    const progress_callback = p => { if(p.status==='progress' && p.total){ files[p.file] = [p.loaded, p.total];
+      let l=0, t=0; for(const f of Object.values(files)){ l+=f[0]; t+=f[1]; } postMessage({type:'load', id, loaded:l, total:t, device}); } };
+    const dtype = g ? {encoder_model: g.f16 ? 'fp16' : 'q4', decoder_model_merged:'q4'} : {encoder_model:'q8', decoder_model_merged:'q8'};
+    pipes[key] = pipeline('automatic-speech-recognition', model, {device, dtype, progress_callback}).catch(e => { delete pipes[key];
+      if(device === 'webgpu'){ gpu = false; postMessage({type:'fallback', id, message:String(e && e.message || e)}); return getPipe(model, id, true).then(r => r.pipe); }
+      throw e; });
+  }
+  return {pipe: await pipes[key], device: gpu ? 'webgpu' : 'wasm'};
+}
+let chain = Promise.resolve();
+onmessage = ev => { const m = ev.data || {}; chain = chain.then(() => handle(m)).catch(() => {}); };
+async function handle(m){
+  try{
+    if(m.type === 'dir'){ DIR = m.dir || null; env.useCustomCache = !!DIR; env.customCache = DIR ? dirCache : null; env.useBrowserCache = true; postMessage({type:'dirok', id:m.id}); return; }
+    if(m.type === 'transcribe'){
+      const {pipe, device} = await getPipe(m.model, m.id);
+      const pad = 16000, audio = new Float32Array(m.audio.length + 2*pad); audio.set(m.audio, pad);
+      const dur = m.audio.length/16000;
+      const out = await pipe(audio, {language: LANG[m.lang] || 'spanish', task:'transcribe', return_timestamps:true});
+      const segs = [];
+      for(const c of (out.chunks || [])){ const text = (c.text||'').trim(); if(!text) continue;
+        let [a, b] = c.timestamp || [1, 1+dur]; if(a == null) a = 1; if(b == null) b = 1+dur;
+        a = Math.min(dur, Math.max(0, a-1)); b = Math.min(dur, Math.max(0, b-1)); if(b <= a) b = Math.min(dur, a+0.5);
+        segs.push({start: m.offset + a, end: m.offset + b, text}); }
+      if(!segs.length && (out.text||'').trim()) segs.push({start:m.offset, end:m.offset+dur, text:out.text.trim()});
+      postMessage({type:'result', id:m.id, segs, device});
+    }
+  }catch(e){ postMessage({type:'error', id:m.id, message:String(e && e.message || e)}); }
+}`;
+let asrWorker = null, asrSeq = 0, asrDirSent;
+const asrWait = {};
+function getAsrWorker(){
+  if(asrWorker) return asrWorker;
+  const url = URL.createObjectURL(new Blob([ASR_WORKER_SRC], {type:'text/javascript'}));
+  asrWorker = new Worker(url, {type:'module'});
+  asrWorker.onmessage = ev => { const m = ev.data || {}, w = asrWait[m.id]; if(!w) return;
+    if(m.type === 'load' || m.type === 'fallback'){ w.onStatus && w.onStatus(m); return; }
+    delete asrWait[m.id]; m.type === 'error' ? w.reject(new Error(m.message)) : w.resolve(m); };
+  asrWorker.onerror = e => { const err = new Error('Модуль распознавания не запустился' + (e && e.message ? ': ' + e.message : '') + '. Нужен свежий Chrome и интернет при первом запуске.');
+    Object.keys(asrWait).forEach(k => { asrWait[k].reject(err); delete asrWait[k]; }); asrWorker = null; };
+  return asrWorker;
+}
+function asrCall(msg, onStatus){ const id = ++asrSeq; return new Promise((resolve, reject) => { asrWait[id] = {resolve, reject, onStatus}; getAsrWorker().postMessage({...msg, id}); }); }
+// Длина звонка (по метаданным файла), чтобы решить, куда отправлять
+function audioDuration(file){
+  return new Promise(res => { const a = document.createElement('audio'), u = URL.createObjectURL(file); let done = false;
+    const fin = v => { if(done) return; done = true; URL.revokeObjectURL(u); res(v); };
+    a.preload = 'metadata'; a.onloadedmetadata = () => fin(isFinite(a.duration) ? a.duration : 0); a.onerror = () => fin(0); setTimeout(() => fin(0), 6000); a.src = u; });
+}
+// Режем на окна ≈20–29 с по самому тихому месту, чтобы не разрезать слово
+function speechWindows(mono, rate){
+  const out = [], fr = Math.round(rate*0.1), N = mono.length;
+  const rms = i => { let v = 0; const e = Math.min(N, i+fr); for(let k=i;k<e;k++) v += mono[k]*mono[k]; return Math.sqrt(v/Math.max(1, e-i)); };
+  let s = 0;
+  while(s < N){
+    let e = s + 29*rate;
+    if(e >= N){ e = N; }
+    else { let best = e, bv = Infinity; for(let i = s + 20*rate; i < e; i += fr){ const v = rms(i); if(v < bv){ bv = v; best = i; } } e = best + Math.round(fr/2); }
+    out.push([s, e]); s = e;
+  }
+  return out;
+}
+// Whisper иногда «зацикливается»: одна и та же фраза много раз подряд — оставляем один раз
+const unloop = t => { let prev; do{ prev = t; t = t.replace(/((?:[^\s]+[\s,.]+){1,6}?)\1{2,}/giu, '$1'); }while(t !== prev); return t.replace(/\s+/g,' ').trim(); };
+const HALLU = /^(gracias( por ver(lo)?)?|subt[ií]tulos.*|¡?suscr[ií]bete.*|thank you\.?|продолжение следует\.*|amara\.org.*|\.+|…)[.!¡]*$/i;
+async function transcribeLocal(file, fast){
+  const mdl = LOCAL_MODELS[fast ? 'fast' : 'accurate'];
+  if(!('Worker' in window)) throw new Error('Этот браузер не умеет расшифровывать сам. Откройте сайт в Chrome.');
+  if(DIR !== asrDirSent){ await asrCall({type:'dir', dir:DIR}); asrDirSent = DIR; }
+  status('Готовлю звук для расшифровки в браузере…', 4);
+  const mono = await decode16k(file), rate = 16000, wins = speechWindows(mono, rate), total = mono.length/rate;
+  const segs = []; let dev = '', t0 = performance.now(), loaded = false;
+  for(let i=0;i<wins.length;i++){
+    const [a, b] = wins[i], piece = mono.slice(a, b);
+    let peak = 0; for(let k=0;k<piece.length;k+=40){ const v = Math.abs(piece[k]); if(v > peak) peak = v; }
+    if(peak < 0.003) continue; // тишина — пропускаем
+    const done = a/rate, eta = i && loaded ? Math.round((performance.now()-t0)/1000/done*(total-done)) : 0;
+    if(loaded) status(`Расшифровываю в браузере (${mdl.name} модель${dev==='webgpu'?', видеокарта':dev?', процессор':''}): ${fmt(done)} из ${fmt(total)}${eta?` · осталось ≈ ${fmt(eta)}`:''}`, 10+40*done/total);
+    const r = await asrCall({type:'transcribe', audio:piece, offset:a/rate, lang:$('lang').value || 'es', model:mdl.id}, m => {
+      if(m.type === 'load'){ const mb = x => Math.round(x/1048576); status(`Скачиваю модель распознавания (${mdl.name}): ${mb(m.loaded)} из ${mb(m.total)} МБ. ${DIR ? 'Сохраняю её в папку архива — в следующий раз скачивать не придётся.' : 'Подключите «📂 Папка архива», чтобы модель сохранилась на компьютере и не скачивалась заново каждый день.'}`, Math.min(9, 2+7*m.loaded/Math.max(1,m.total))); }
+      if(m.type === 'fallback') status('Видеокарта не подошла — расшифровываю на процессоре (будет медленнее)…', 9);
+    });
+    if(!loaded){ loaded = true; t0 = performance.now() - 1; }
+    dev = r.device;
+    r.segs.forEach(sg => { const t = unloop(sg.text.trim() + ' '); if(!t || HALLU.test(t)) return; const last = segs[segs.length-1];
+      if(last && last.text === t && sg.start - last.start < 30) return; segs.push({start:sg.start, text:t}); });
+  }
+  if(!segs.length) throw new Error('В записи не найдено речи (или она не распозналась). Проверьте файл.');
+  return {segs, language: $('lang').value || 'es', localAsr: dev};
+}
+function asrInfo(){
+  const el = $('asrInfo'); if(!el) return; const v = $('asr').value;
+  el.textContent = v === 'groq' ? 'Быстро, но с бесплатными лимитами Groq; длинные звонки могут не пройти.'
+    : v === 'auto' ? 'Звонки до 12 мин — Groq; длиннее, или если Groq не справился, — сам браузер (видеокарта).'
+    : `Распознаёт сам компьютер, без лимитов. Первый раз скачивается модель ${LOCAL_MODELS[v==='localfast'?'fast':'accurate'].mb}${DIR?' — сохранится в папку архива.':' — подключите «📂 Папка архива», чтобы не качать её каждый день.'}`;
+}
+async function transcribe(file){
+  const mode = $('asr') ? $('asr').value : 'groq';
+  if(mode === 'local' || mode === 'localfast') return transcribeLocal(file, mode === 'localfast');
+  if(mode === 'auto'){
+    const d = await audioDuration(file);
+    if(d > 12*60 || (!d && file.size > MAX_BYTES)) return transcribeLocal(file, false);
+    try{ return await transcribeGroq(file); }
+    catch(e){ if(/ключ|api key|invalid_api|401/i.test(e.message)) throw e;
+      status('Groq не справился с расшифровкой (' + e.message.slice(0,80) + ') — расшифровываю в браузере…', 5); return transcribeLocal(file, false); }
+  }
+  return transcribeGroq(file);
+}
+
 const WHISPER = ['whisper-large-v3-turbo','whisper-large-v3'], badWhisper = new Set();
-async function transcribe(file, force){
+async function transcribeGroq(file, force){
   if(WHISPER.every(m => badWhisper.has(m))) badWhisper.clear();
   const parts = await splitAudio(file, force);
   const segs = []; let language = '';
@@ -468,7 +612,7 @@ async function transcribe(file, force){
            break; }
       catch(e){
         // длинный звонок целиком не прошёл (слишком большой / обрыв) — режем на части по 10 минут и пробуем снова
-        if(e.message!=='AUDIO_LIMIT' && !force && parts.length===1 && !/ключ|api key|invalid|401|403/i.test(e.message)){ status('Звонок длинный, расшифровываю его по частям…', 5); return transcribe(file, true); }
+        if(e.message!=='AUDIO_LIMIT' && !force && parts.length===1 && !/ключ|api key|invalid|401|403/i.test(e.message)){ status('Звонок длинный, расшифровываю его по частям…', 5); return transcribeGroq(file, true); }
         if(e.message!=='AUDIO_LIMIT') throw e;
         badWhisper.add(wm); waitMax = Math.max(waitMax, e.wait||0);
         status('Лимит расшифровки на этой модели исчерпан, пробую запасную…');
@@ -1264,7 +1408,7 @@ async function storeInfo(){
 
 /* ---------- архив в ПАПКЕ на компьютере: переживает очистку Chrome (ключ Groq в файл НЕ пишется) ---------- */
 const AR_FILE = 'zvonki_arhiv.json', SET_FILE = 'zvonki_nastroiki.json';
-const SET_KEYS = ['rules','prices','products','operator','line','model','context','reportLang'];
+const SET_KEYS = ['rules','prices','products','operator','line','model','context','reportLang','asr'];
 let DIR = null, dirSaveT = null;
 const fsOK = () => 'showDirectoryPicker' in window;
 async function readJSON(dir, name){ try{ const fh = await dir.getFileHandle(name); return JSON.parse(await (await fh.getFile()).text()); }catch(e){ return null; } }
@@ -1319,6 +1463,7 @@ function folderUI(){
     info.innerHTML = fsOK() ? `<b>⚠️ Папка архива не подключена.</b> Ваш Chrome стирает данные при закрытии, поэтому архив пропадает. Нажмите кнопку ниже и выберите (или создайте) папку, например «Архив звонков» в Документах — архив будет сохраняться туда сам. Каждый день при входе: один клик по этой кнопке и та же папка.<br><button class="primary" id="btnFolder2" style="margin-top:8px">📂 Подключить папку архива</button>` : '⚠️ Сохранение в папку работает только в Google Chrome на компьютере.';
     info.style.cssText = 'color:#7c2d12;background:#fff7ed;border:1px solid #fed7aa;border-radius:10px;padding:8px 10px;margin:0 0 10px';
     const b2 = $('btnFolder2'); if(b2) b2.onclick = pickDir; }
+  try{ asrInfo(); }catch(e){}
 }
 /* ---------- history ---------- */
 function saveHistory(c){
