@@ -67,7 +67,7 @@ details.op summary button{font-size:12px;padding:4px 10px;font-weight:400}
 <body>
 <div class="wrap">
   <header>
-    <h1>🎧 Разбор звонков <small class="muted" style="font-weight:400">v53</small></h1>
+    <h1>🎧 Разбор звонков <small class="muted" style="font-weight:400">v54</small></h1>
     <span style="display:flex;gap:8px"><button class="primary" id="btnFolder" title="Где хранится архив на компьютере">📂 Папка архива</button><button class="primary" id="btnArchive" title="Все прошлые разборы по дням">🗂 Архив</button><button id="btnSettings">⚙️ Настройки</button></span>
   </header>
 
@@ -344,11 +344,12 @@ async function groq(path, body, isForm){
     const r = await fetch(API+path, {method:'POST',
       headers: isForm ? {Authorization:'Bearer '+key} : {Authorization:'Bearer '+key,'Content-Type':'application/json'},
       body: isForm ? body : JSON.stringify(body)});
-    if(r.status===413){ throw new Error('too large'); }
+    const tooBig = msg => { const m = String(msg).match(/Limit (\d+), Requested (\d+)/i); const e = new Error('too large'); if(m){ e.limit = +m[1]; e.requested = +m[2]; } return e; };
+    if(r.status===413){ const err = await r.json().catch(()=>({})); throw tooBig((err.error&&err.error.message)||''); }
     if(r.status===429){
       const err = await r.json().catch(()=>({}));
       const msg = (err.error&&err.error.message)||'';
-      if(/request too large|Requested \d+|reduce your message/i.test(msg) && !isForm) throw new Error('too large');
+      if(/request too large|Requested \d+|reduce your message/i.test(msg) && !isForm) throw tooBig(msg);
       const m = msg.match(/try again in (?:(\d+)h)?(?:(\d+)m)?([\d.]+)?s?/i);
       const ra = parseFloat(r.headers.get('retry-after')) || (m ? (+m[1]||0)*3600+(+m[2]||0)*60+(+m[3]||0) : 15);
       if(isForm && (ra>90 || /per (day|hour)/i.test(msg))){ const e = new Error('AUDIO_LIMIT'); e.wait = ra; throw e; }
@@ -390,11 +391,13 @@ async function chatJSON(system, user, opt){
   let q = await modelQueue(); let lastErr;
   if(opt.small) q = [...q.filter(m => SMALL.test(m)), ...q.filter(m => !SMALL.test(m))];
   { // бесплатный лимит токенов в минуту у моделей разный: слишком большой запрос сразу отдаём модели, в которую он влезет
-    const est = Math.ceil((system.length + user.length)/4) + (opt.max || 3000);
+    const all = system + user, cyr = (all.match(/[\u0400-\u04FF]/g)||[]).length;
+    const est = Math.ceil(cyr/3.5 + (all.length - cyr)/3.8) + (opt.max || 3000); // кириллица «дороже» в токенах
     const fit = q.filter(m => est <= (TPM[m] || 8000)*0.95);
     if(fit.length && fit.length < q.length) q = [...fit, ...q.filter(m => !fit.includes(m))];
   }
-  for(const model of q){
+  let shrinks = 0;
+  for(let qi=0; qi<q.length; qi++){ const model = q[qi];
     try{
       const body = {model, temperature: 0.2, response_format: {type:'json_object'}, max_completion_tokens: opt.max || 3000,
         messages: [{role:'system',content:system},{role:'user',content:user}]};
@@ -408,6 +411,15 @@ async function chatJSON(system, user, opt){
     }catch(e){
       lastErr = e;
       if(/does not exist|not have access|decommissioned|not found|not supported|лимит/i.test(e.message)){ badModels.add(model); if(/^лимит /.test(e.message)) dayLimited = true; continue; }
+      // запрос не влез в лимит модели: Groq сообщает, на сколько — ужимаем текст звонка ровно настолько и пробуем ту же модель снова
+      if(e.message==='too large' && e.limit && opt.shrink && shrinks < 3 && !SMALL.test(model)){
+        const over = e.requested - Math.floor(e.limit*0.92);
+        const cpt = (system.length + user.length) / Math.max(1, e.requested - (opt.max || 3000)); // символов на токен
+        let newLen = Math.floor(user.length - over*cpt);
+        if(newLen < 3000 && (opt.max || 3000) > 2000){ newLen += Math.floor(((opt.max || 3000) - 2000)*cpt); opt = {...opt, max:2000}; } // ответ чуть короче — больше места для звонка
+        if(newLen >= 1500){ shrinks++; status('Звонок длинный — ужимаю конспект под бесплатный лимит Groq…');
+          try{ const u2 = await opt.shrink(user, newLen); if(u2 && u2.length < user.length){ user = u2; qi--; continue; } }catch(e2){} }
+      }
       if(/json|Unexpected|too large|reduce|context|tokens per minute|TPM/i.test(e.message)) continue;
       if(/Failed to fetch|NetworkError|Load failed|перегружен|50\d/i.test(e.message)) continue;
       throw e;
@@ -801,7 +813,7 @@ async function analyze(turns, language, lang, line, result){
   const resTxt = result==='ok' ? 'Оператор поставил этому звонку статус ПОДТВЕРЖДЕНИЕ (заказ подтверждён). Проверь, правильно ли это по правилам.\n' : result==='no' ? 'Оператор поставил этому звонку статус ОТКАЗ. Проверь, правильно ли это по правилам (не должен ли быть Дубль, Перезвон и т.п.) и не слил ли оператор заказ.\n' : '';
   let dlg = dialogText(turns, {O:'Оператор', C:'Клиент'}), condensed = false;
   if(dlg.length > 10000){ dlg = await condenseDialog(dlg); condensed = true; }
-  const src = ctx + resTxt + (condensed ? 'Ниже КОНСПЕКТ всего разговора с дословными цитатами (звонок длинный). Разбери весь разговор от начала до конца.\n' : 'Разбери ВЕСЬ разговор от начала до конца, включая его конец.\n') + dlg;
+  let src = ctx + resTxt + (condensed ? 'Ниже КОНСПЕКТ всего разговора с дословными цитатами (звонок длинный). Разбери весь разговор от начала до конца.\n' : 'Разбери ВЕСЬ разговор от начала до конца, включая его конец.\n') + dlg;
   const rl = L.rules.split('\n');
   const stagesText = rl[0], presText = rl.filter(x => x.startsWith('ПРЕДСТАВЛЕНИЕ')).join('\n'), restText = rl.slice(1).filter(x => !x.startsWith('ПРЕДСТАВЛЕНИЕ')).join('\n');
   const head = `ВЕСЬ отчёт пиши строго на языке: ${t.lang}. Готовые фразы для оператора ("better", "better_response", "script") пиши на языке самого звонка${language?` (${language})`:''}. Опирайся на цитаты из разговора, не выдумывай того, чего не было.`;
@@ -825,7 +837,18 @@ ${presText}
 "objections":[{"objection":"возражение клиента","operator_response":"как ответил оператор","verdict":"${t.verdicts}","better_response":"сильный ответ по технике (присоединение, уточнение, аргумент, вопрос-закрытие)"}],
 "recommendations":["конкретные советы оператору на следующий звонок"],
 "script":"короткий улучшенный вариант ключевого момента звонка"}`;
-  const rep = await chatJSON(sysCore, src, {max:2600});
+  const head0 = src.slice(0, src.length - dlg.length);
+  const shrink = async (u, len) => { // сжать текст звонка до len символов (вместе с шапкой)
+    const want = Math.max(1200, len - head0.length);
+    let d = dlg;
+    try{ const r = await chatJSON(CONDENSE_PROMPT + `\nСократи этот конспект/расшифровку звонка до ${want} символов, сохранив порядок разговора, все возражения клиента, ответы оператора, цены и итог, и ключевые дословные цитаты.`, d.slice(0, 26000), {small:true, max:Math.min(2500, Math.ceil(want/2.5)+200)});
+      if(r.notes && r.notes.length < d.length) d = r.notes; }catch(e){}
+    if(d.length > want){ const h = Math.floor(want*0.55); d = d.slice(0, h) + '\n[…]\n' + d.slice(d.length - (want - h)); } // начало и конец звонка важнее всего
+    dlg = d; condensed = true;
+    src = head0.replace('Разбери ВЕСЬ разговор от начала до конца, включая его конец.\n', 'Ниже КОНСПЕКТ всего разговора с дословными цитатами (звонок длинный). Разбери весь разговор от начала до конца.\n') + d;
+    return src;
+  };
+  const rep = await chatJSON(sysCore, src, {max:2600, shrink});
   // запрос 2: статусы, регламент и скрипт продукта (отдельно, чтобы каждый запрос влезал в бесплатный лимит)
   const prods = (line==='base' || line==='fiz') ? detectProducts(turns) : []; // эти скрипты только для второй линии (База и Физика)
   status(lang==='es'?'Проверяю статус, регламент и продукт…':'Проверяю статус, регламент и скрипт продукта…', 92);
@@ -845,7 +868,7 @@ ${L.regs?`"crm_status":"какой статус по регламенту нуж
 ${prods.length?`"product_check":{"product":"какой продукт обсуждали","presentation":"насколько презентация соответствует скрипту продукта (коротко)","used":["что из скрипта продукта оператор сказал (это плюс оператору)"],"missed":["что важное из скрипта продукта оператор пропустил"],"wrong":["что сказано неверно или запрещено в «NO DIGA»: цитата → как правильно по скрипту"]},`:''}
 "extra_mistakes":[{"quote":"цитата оператора","problem":"нарушение регламента/правил статусов${prods.length?'/скрипта продукта':''}","better":"как правильно"}]}`;
   try{
-    const chk = await chatJSON(sysCheck, src, {max:2500});
+    const chk = await chatJSON(sysCheck, src, {max:2500, shrink});
     ['status_audit','crm_status','drain','trap_words','checklist','product_check'].forEach(k => { if(chk[k]!==undefined) rep[k] = chk[k]; });
     const seen = new Set((rep.mistakes||[]).map(m => (m.quote||'').slice(0,40)));
     (chk.extra_mistakes||[]).forEach(m => { if(m && m.problem && !seen.has((m.quote||'').slice(0,40))) (rep.mistakes = rep.mistakes||[]).push(m); });
