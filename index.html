@@ -67,7 +67,7 @@ details.op summary button{font-size:12px;padding:4px 10px;font-weight:400}
 <body>
 <div class="wrap">
   <header>
-    <h1>🎧 Разбор звонков <small class="muted" style="font-weight:400">v56</small></h1>
+    <h1>🎧 Разбор звонков <small class="muted" style="font-weight:400">v57</small></h1>
     <span style="display:flex;gap:8px"><button class="primary" id="btnFolder" title="Где хранится архив на компьютере">📂 Папка архива</button><button class="primary" id="btnArchive" title="Все прошлые разборы по дням">🗂 Архив</button><button id="btnSettings">⚙️ Настройки</button></span>
   </header>
 
@@ -504,8 +504,8 @@ async function copyText(t){
     let ok = false; try{ ok = document.execCommand('copy'); }catch(e2){} ta.remove(); return ok; }
 }
 async function copyForAI(){
-  if(!current || !current.turns) return;
-  const ok = await copyText(aiPrompt(current));
+  if(!current || !(current.turns||[]).length && !current.trainee) return;
+  const ok = await copyText(current.trainee ? traineePrompt(current) : aiPrompt(current));
   status(ok ? '📋 Скопировано для ИИ. Откройте ChatGPT, Gemini или Claude, вставьте (Ctrl+V) и отправьте — там будет полный разбор.' : '⚠️ Не удалось скопировать. Попробуйте ещё раз.', ok ? 100 : 0);
   const n = document.getElementById('aiCopied'); if(n){ n.textContent = ok ? '✅ Скопировано! Теперь откройте чат ниже, вставьте (Ctrl+V) и отправьте.' : '⚠️ Не скопировалось — нажмите ещё раз.'; }
 }
@@ -966,7 +966,54 @@ function traineeCalls(op){
   return getHist().filter(x => (x.operator||'Без имени')===op && !x.multi && !x.trainee && x.report && !x.report.error)
     .slice(0, 20).map(x => ({id:x.id, name:x.name, result:x.result, line:x.line, report:x.report}));
 }
+// все звонки оператора с расшифровкой, включая длинные без автоматического разбора
+function traineeAllCalls(op){
+  return getHist().filter(x => (x.operator||'Без имени')===op && !x.multi && !x.trainee && (x.turns||[]).length && x.report && (!x.report.error || x.report.long))
+    .slice(0, 20).map(x => ({id:x.id, name:x.name, result:x.result, line:x.line, report:x.report}));
+}
+function traineePrompt(c){
+  const hist = getHist(), lines = new Set();
+  const st = r => r==='ok' ? 'подтверждение' : r==='no' ? 'отказ' : 'не указан';
+  const parts = c.calls.map((x,i) => { const h = hist.find(y => y.id===x.id) || x, r = h.report || {}; lines.add(h.line || 'ol');
+    const head = `==== ЗВОНОК ${i+1}: ${h.name||''} · ${(LINES[h.line||'ol']||LINES.ol).name} · статус, который поставил оператор: ${st(h.result)} ====`;
+    if(!r.error) return head + '\n(готовый автоматический разбор этого звонка)\n' + plainText({...h, lang: h.lang || 'es'});
+    return head + '\n(полная расшифровка — разбери её сам)\n' + dialogText(h.turns || [], {O:'Оператор', C:'Клиент'}); });
+  const ok = c.calls.filter(x=>x.result==='ok').length, no = c.calls.filter(x=>x.result==='no').length;
+  return `Ты — старший тренер по продажам колл-центра Naturonica. Ниже — все звонки СТАЖЁРА ${c.operator} (и продажи, и отказы): по коротким есть готовый разбор, длинные даны полной расшифровкой. Внимательно разбери каждый звонок по правилам компании и напиши РЕЗЮМЕ СТАЖЁРА для группы супервайзеров, которые решают, брать ли стажёра в работу.
+
+ФОРМАТ ОТВЕТА:
+Часть 1 — на РУССКОМ (о стажёре в третьем лице, деловым доброжелательным тоном):
+1. Итог: сколько звонков (${c.calls.length}; по статусам оператора: ✅ ${ok} подтверждений, ❌ ${no} отказов), какие продажи и на какие суммы, средняя оценка 1–10, правильно ли стажёр ставит статусы.
+2. Сильные стороны — ровно 6–7 предложений одним абзацем: что стажёр уже умеет делать хорошо.
+3. Что нужно доучить — ровно 3–4 предложения одним абзацем, первым — самое важное.
+4. Повторяющиеся ошибки: коротко, с дословной цитатой (номер звонка и таймкод) и правильной фразой на испанском.
+5. Вердикт для супервайзеров: готов ли к работе и с какими условиями.
+Часть 2 — то же самое (пункты 2–4) на ИСПАНСКОМ, обращаясь к стажёру на «tú», как тренер — чтобы отправить стажёру.
+
+Опирайся только на то, что есть в звонках, ничего не выдумывай. Учитывай правила компании, этапы продаж линии, работу с возражениями, статусы и знание продукта (если стажёр хотя бы частично говорил по скрипту продукта — это плюс). Роли «Оператор/Клиент» в расшифровках расставлены автоматически — если где-то перепутаны, определяй по смыслу.
+
+${[...lines].map(k => `ЛИНИЯ: ${(LINES[k]||LINES.ol).name}\n${(LINES[k]||LINES.ol).rules}`).join('\n\n')}
+${globalFor(rulesBlock())}${rulesBlock()}${priceBlock()}
+
+${parts.join('\n\n')}
+==== КОНЕЦ ЗВОНКОВ ====`;
+}
+function traineeAIPanel(c){
+  const n = c.calls.filter(x => x.report && x.report.long).length;
+  return `<h2>🎓 Резюме стажёра: ${esc(c.operator)}</h2>
+  <div class="item" style="border:2px solid var(--accent,#4f46e5);padding:14px">
+    <p>Звонков у стажёра: <b>${c.calls.length}</b>, из них длинных без автоматического разбора: <b>${n}</b>. Чтобы резюме было по ВСЕМ звонкам целиком, сайт собрал один текст: готовые разборы коротких звонков, полные расшифровки длинных, все правила компании, цены и задание на резюме (сначала на русском: сильные стороны 6–7 предложений, что доучить 3–4; затем на испанском для стажёра).</p>
+    <ol style="margin:6px 0 10px 18px;padding:0"><li>Нажмите «📋 Скопировать резюме для ИИ».</li><li>Откройте бесплатный чат: ChatGPT, Gemini или Claude (или ваш проект «Прослушка»).</li><li>Вставьте (Ctrl+V) и отправьте.</li></ol>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <button class="primary" onclick="copyForAI()">📋 Скопировать резюме для ИИ</button>
+      <a href="https://chatgpt.com/" target="_blank" rel="noopener"><button>ChatGPT ↗</button></a>
+      <a href="https://gemini.google.com/app" target="_blank" rel="noopener"><button>Gemini ↗</button></a>
+      <a href="https://claude.ai/new" target="_blank" rel="noopener"><button>Claude ↗</button></a>
+    </div>
+    <p class="muted" id="aiCopied" style="margin:8px 0 0"></p></div>`;
+}
 async function traineeSummary(c, lang){
+  if(c.aiOnly) return {error: LONG_MSG, long:true};
   const t = T[lang||'es'];
   status(lang==='es'?'Готовлю резюме стажёра на испанском…':'Готовлю резюме стажёра…', 60);
   const brief = c.calls.map((x,i)=>{ const r = x.report; return {call:i+1, status_operator: x.result==='ok'?'подтверждение':x.result==='no'?'отказ':'не указан', line:(LINES[x.line]||{}).short, score:r.score, outcome:r.outcome, sale:r.sale, status_audit:r.status_audit, strengths:r.strengths, mistakes:(r.mistakes||[]).map(m=>m.problem||m), objections:(r.objections||[]).map(o=>({objection:o.objection, verdict:o.verdict})), product_used:r.product_check&&r.product_check.used, product_wrong:r.product_check&&r.product_check.wrong, stages:(r.stages||[]).map(s=>s.name+': '+s.score)}; });
@@ -989,6 +1036,7 @@ function traineeText(c){
 function renderTrainee(c){
   const r = c.report||{}, es = (c.lang||'es')==='es';
   $('tab-dialog').innerHTML = c.calls.map((x,i)=>`<div class="item">${x.result==='ok'?'✅':x.result==='no'?'❌':'•'} ${esc(x.name)} <span class="muted">${esc(x.report.score??'—')}/10</span></div>`).join('');
+  if(c.aiOnly || r.long){ $('tab-report').innerHTML = traineeAIPanel(c); return; }
   if(r.error){ $('tab-report').innerHTML = `<p class="bad">Не удалось сделать резюме: ${esc(r.error)}</p><button onclick="reanalyze()">Повторить</button>`; return; }
   const ok = c.calls.filter(x=>x.result==='ok').length, no = c.calls.filter(x=>x.result==='no').length;
   $('tab-report').innerHTML = `
@@ -1000,7 +1048,12 @@ function renderTrainee(c){
   $('btnCopyTrainee').onclick = () => navigator.clipboard.writeText(traineeText(c)).then(()=>status(es?'Copiado.':'Скопировано. Можно вставлять в чат супервайзеров.',100));
 }
 async function makeTrainee(){
-  const op = opName(), calls = traineeCalls(op);
+  const op = opName(), all = traineeAllCalls(op);
+  if(all.some(x => x.report && x.report.long)){ // есть длинные звонки — резюме по всем звонкам через чат ИИ
+    current = {id:Date.now(), operator:op, trainee:true, aiOnly:true, line:all[0].line, name:`🎓 Резюме стажёра (через ИИ) · ${all.length} звонков`, date:new Date().toLocaleString('ru-RU'), calls:all, lang:'ru', report:{error:LONG_MSG, long:true}, reports:{}, turns:[]};
+    current.reports.ru = current.report; saveHistory(current); render(current); status('📋 Есть длинные звонки — резюме стажёра по всем звонкам делается через чат ИИ: нажмите «Скопировать резюме для ИИ».', 100); window.scrollTo({top:0,behavior:'smooth'}); return;
+  }
+  const calls = traineeCalls(op);
   if(!calls.length){ const bad = getHist().filter(x => (x.operator||'Без имени')===op && !x.multi && !x.trainee && x.report && x.report.error).length;
     status(bad ? `⚠️ Резюме не из чего делать: у оператора «${op}» ${bad} звонок(ов) с ошибкой анализа. Откройте звонок и нажмите «Повторить анализ» — после этого резюме сделается.` : `⚠️ У оператора «${op}» пока нет разобранных звонков. Проверьте имя оператора в поле «Оператор».`, 0); return; }
   const lang = 'ru'; // резюме стажёра — сначала на русском, испанский по кнопке
@@ -1149,7 +1202,7 @@ async function reanalyze(){
 }
 $('btnRedo').onclick = async () => {
   if(!current) return;
-  if(current.trainee){ current.calls = traineeCalls(current.operator); current.name = `🎓 Резюме стажёра · ${current.calls.length} звонков`; current.reports = {}; return reanalyze(); }
+  if(current.trainee){ $('operator').value = current.operator; return makeTrainee(); }
   if(current.multi){
     const h = getHist(); const lang = current.lang||'ru';
     for(let i=0;i<current.calls.length;i++){
