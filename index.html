@@ -67,8 +67,8 @@ details.op summary button{font-size:12px;padding:4px 10px;font-weight:400}
 <body>
 <div class="wrap">
   <header>
-    <h1>🎧 Разбор звонков <small class="muted" style="font-weight:400">v51</small></h1>
-    <span style="display:flex;gap:8px"><button class="primary" id="btnArchive" title="Все прошлые разборы по дням">🗂 Архив</button><button id="btnSettings">⚙️ Настройки</button></span>
+    <h1>🎧 Разбор звонков <small class="muted" style="font-weight:400">v52</small></h1>
+    <span style="display:flex;gap:8px"><button class="primary" id="btnFolder" title="Где хранится архив на компьютере">📂 Папка архива</button><button class="primary" id="btnArchive" title="Все прошлые разборы по дням">🗂 Архив</button><button id="btnSettings">⚙️ Настройки</button></span>
   </header>
 
   <div class="card hidden" id="settings">
@@ -136,6 +136,7 @@ details.op summary button{font-size:12px;padding:4px 10px;font-weight:400}
   <div class="card" id="daysCard">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2 style="margin:0">📅 Архив по дням</h2></div>
     <p class="muted" style="margin-top:-6px">Все разборы сохраняются автоматически, ничего скачивать не нужно. Раскройте день и нажмите на звонок, чтобы открыть разбор, или скачайте Word по оператору за этот день.</p>
+    <div id="folderInfo"></div>
     <div id="storeInfo" class="muted" style="font-size:13px;margin:-4px 0 8px"></div>
     <div id="days"><p class="muted">Пока нет разборов.</p></div>
   </div>
@@ -246,7 +247,7 @@ function loadSettings(){
 }
 $('btnSettings').onclick = () => $('settings').classList.toggle('hidden');
 $('btnSave').onclick = () => {
-  LS.set('key', $('apiKey').value.trim()); LS.set('reportLang', $('reportLang').value);
+  LS.set('key', $('apiKey').value.trim()); LS.set('reportLang', $('reportLang').value); setTimeout(()=>{ try{ saveToDir(); }catch(e){} }, 100);
   LS.set('model', $('model').value); LS.set('context', $('context').value.trim()); LS.set('rules', $('rules').value.trim()); LS.set('prices', $('prices').value.trim());
   $('settings').classList.add('hidden');
 };
@@ -461,7 +462,10 @@ async function transcribe(file, force){
       fd.append('response_format','verbose_json');
       if($('lang').value) fd.append('language', $('lang').value);
       { const pp = LS.get('products', null); if(pp) fd.append('prompt', ('Naturonica. ' + Object.keys(pp.items).join(', ') + '.').slice(0, 600)); }
-      try{ d = await groq('/audio/transcriptions', fd, true); break; }
+      try{ try{ d = await groq('/audio/transcriptions', fd, true); }
+           catch(e1){ if(e1.message==='AUDIO_LIMIT' || parts.length===1 || /ключ|api key|invalid|401|403/i.test(e1.message)) throw e1;
+             status(`Часть ${i+1} не расшифровалась (${e1.message}), пробую ещё раз через 15 сек…`); await new Promise(r=>setTimeout(r,15000)); d = await groq('/audio/transcriptions', fd, true); }
+           break; }
       catch(e){
         // длинный звонок целиком не прошёл (слишком большой / обрыв) — режем на части по 10 минут и пробуем снова
         if(e.message!=='AUDIO_LIMIT' && !force && parts.length===1 && !/ключ|api key|invalid|401|403/i.test(e.message)){ status('Звонок длинный, расшифровываю его по частям…', 5); return transcribe(file, true); }
@@ -805,7 +809,8 @@ function renderTrainee(c){
 }
 async function makeTrainee(){
   const op = opName(), calls = traineeCalls(op);
-  if(!calls.length){ status('⚠️ У этого оператора пока нет разобранных звонков.', 0); return; }
+  if(!calls.length){ const bad = getHist().filter(x => (x.operator||'Без имени')===op && !x.multi && !x.trainee && x.report && x.report.error).length;
+    status(bad ? `⚠️ Резюме не из чего делать: у оператора «${op}» ${bad} звонок(ов) с ошибкой анализа. Откройте звонок и нажмите «Повторить анализ» — после этого резюме сделается.` : `⚠️ У оператора «${op}» пока нет разобранных звонков. Проверьте имя оператора в поле «Оператор».`, 0); return; }
   const lang = 'ru'; // резюме стажёра — сначала на русском, испанский по кнопке
   current = {id:Date.now(), operator:op, trainee:true, line:calls[0].line, name:`🎓 Резюме стажёра · ${calls.length} звонков`, date:new Date().toLocaleString('ru-RU'), calls, lang, report:null, reports:{}, turns:[]};
   try{ current.report = await traineeSummary(current, lang); status('Готово.',100); }catch(e){ current.report = {error:e.message}; status('⚠️ '+e.message,0); }
@@ -1219,7 +1224,7 @@ function setHist(h){
   const snap = JSON.parse(JSON.stringify(h));
   histSaving = histSaving.then(() => idbSet('history', snap)).then(()=>{ window.__saveFail = false; }, ()=>{ window.__saveFail = true; });
   lsBackup(snap);
-  updateArchiveBadge(); storeInfo();
+  updateArchiveBadge(); storeInfo(); saveToDir();
 }
 function markDeleted(ids){ const d = new Set(LS.get(DEL_KEY, []).map(String)); ids.forEach(i=>d.add(String(i))); LS.set(DEL_KEY, [...d].slice(-5000)); }
 async function loadHist(){
@@ -1255,6 +1260,65 @@ async function storeInfo(){
   el.innerHTML = location.hostname === 'raw.githack.com' && STORE_OK
     ? `💾 Сохранено в этом браузере: <b>${calls.length}</b> разборов${last?`, последний — ${esc(new Date(+last.id).toLocaleString('ru-RU'))}`:''}${pers}<br>🕓 Браузер помнит сайт с: <b>${since?esc(new Date(since).toLocaleString('ru-RU')):'—'}</b>${since && Date.now()-since < 6*3600e3 ? ' <span style="color:#b45309">(если вы пользовались сайтом раньше в этом же браузере — значит, браузер стирает данные сайта при закрытии)</span>':''}${incog?'<br><span style="color:#b91c1c">⚠️ Похоже, открыт режим инкогнито/приватное окно — в нём архив пропадает после закрытия. Откройте сайт в обычном окне браузера.</span>':''}`
     : `<span style="color:#b91c1c">⚠️ Здесь разборы не сохраняются — откройте <a href="${HOME_LINK}" target="_blank" rel="noopener">основную ссылку</a>.</span>`;
+}
+
+/* ---------- архив в ПАПКЕ на компьютере: переживает очистку Chrome (ключ Groq в файл НЕ пишется) ---------- */
+const AR_FILE = 'zvonki_arhiv.json', SET_FILE = 'zvonki_nastroiki.json';
+const SET_KEYS = ['rules','prices','products','operator','line','model','context','reportLang'];
+let DIR = null, dirSaveT = null;
+const fsOK = () => 'showDirectoryPicker' in window;
+async function readJSON(dir, name){ try{ const fh = await dir.getFileHandle(name); return JSON.parse(await (await fh.getFile()).text()); }catch(e){ return null; } }
+async function writeJSON(dir, name, obj){ const fh = await dir.getFileHandle(name, {create:true}); const w = await fh.createWritable(); await w.write(JSON.stringify(obj)); await w.close(); }
+function mergeIn(list, del){
+  if(del && del.length) markDeleted(del);
+  const allDel = new Set(LS.get(DEL_KEY, []).map(String));
+  const h = HIST.slice(), ids = new Set(h.map(x=>String(x.id))); let n = 0;
+  (list||[]).forEach(x => { if(x && x.id && !ids.has(String(x.id)) && !allDel.has(String(x.id))){ h.push(x); ids.add(String(x.id)); n++; } });
+  h.sort((a,b)=>b.id-a.id); HIST = h.filter(x=>!allDel.has(String(x.id))); return n;
+}
+async function useDir(dir){
+  DIR = dir; try{ await idbSet('dir', dir); }catch(e){}
+  const ar = await readJSON(dir, AR_FILE), st = await readJSON(dir, SET_FILE);
+  let restored = 0;
+  if(st && st.settings){ SET_KEYS.forEach(k => { if(st.settings[k] != null && LS.get(k, null) == null){ LS.set(k, st.settings[k]); restored++; } }); if(restored){ loadSettings(); prodInfo(); } }
+  const n = ar ? mergeIn(ar.history, ar.deleted) : 0;
+  setHist(HIST); renderHistory(); folderUI();
+  status(`📂 Папка архива подключена: «${dir.name}». ${n?`Загружено разборов из папки: ${n}. `:''}${restored?'Правила, цены и скрипты восстановлены. ':''}Дальше всё сохраняется туда само.`, 100);
+}
+function saveToDir(){
+  if(!DIR) return; clearTimeout(dirSaveT);
+  dirSaveT = setTimeout(async () => {
+    try{
+      await writeJSON(DIR, AR_FILE, {app:'razbor-zvonkov', saved:new Date().toISOString(), history:HIST, deleted:LS.get(DEL_KEY, [])});
+      const settings = {}; SET_KEYS.forEach(k => { const v = LS.get(k, null); if(v != null) settings[k] = v; });
+      await writeJSON(DIR, SET_FILE, {saved:new Date().toISOString(), settings});
+      window.__dirSaved = new Date(); folderUI();
+    }catch(e){ DIR = null; folderUI(); status('⚠️ Не удалось записать архив в папку — подключите папку ещё раз (кнопка «📂 Папка архива»).', 0); }
+  }, 1200);
+}
+async function pickDir(){
+  if(!fsOK()){ status('⚠️ Этот браузер не умеет сохранять в папку. Откройте сайт в Google Chrome на компьютере.', 0); return; }
+  try{
+    let dir = null; try{ dir = await idbGet('dir'); }catch(e){}
+    if(dir && (await dir.requestPermission({mode:'readwrite'})) === 'granted') return useDir(dir);
+    dir = await window.showDirectoryPicker({id:'zvonki', mode:'readwrite', startIn:'documents'});
+    await useDir(dir);
+  }catch(e){ if(e && e.name !== 'AbortError') status('⚠️ Папку не удалось подключить: '+e.message, 0); }
+}
+async function autoDir(){ // папка уже выбрана и Chrome её помнит — подключаемся без вопросов
+  if(!fsOK()) return folderUI();
+  try{ const dir = await idbGet('dir'); if(dir && (await dir.queryPermission({mode:'readwrite'})) === 'granted') return useDir(dir); }catch(e){}
+  folderUI();
+}
+function folderUI(){
+  const b = $('btnFolder'), info = $('folderInfo'); if(!b || !info) return;
+  if(DIR){ b.textContent = '📂 Папка: ' + DIR.name + ' ✅'; b.classList.remove('primary');
+    info.innerHTML = `✅ Архив сохраняется в папку на компьютере: <b>${esc(DIR.name)}</b> (файл «${AR_FILE}»)${window.__dirSaved?` · сохранено в ${esc(window.__dirSaved.toLocaleTimeString('ru-RU'))}`:''}. Даже если Chrome всё сотрёт — нажмите «📂 Папка архива», выберите эту же папку, и архив вернётся.`;
+    info.style.cssText = 'color:#166534;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:8px 10px;margin:0 0 10px'; }
+  else { b.textContent = '📂 Папка архива'; b.classList.add('primary');
+    info.innerHTML = fsOK() ? `<b>⚠️ Папка архива не подключена.</b> Ваш Chrome стирает данные при закрытии, поэтому архив пропадает. Нажмите кнопку ниже и выберите (или создайте) папку, например «Архив звонков» в Документах — архив будет сохраняться туда сам. Каждый день при входе: один клик по этой кнопке и та же папка.<br><button class="primary" id="btnFolder2" style="margin-top:8px">📂 Подключить папку архива</button>` : '⚠️ Сохранение в папку работает только в Google Chrome на компьютере.';
+    info.style.cssText = 'color:#7c2d12;background:#fff7ed;border:1px solid #fed7aa;border-radius:10px;padding:8px 10px;margin:0 0 10px';
+    const b2 = $('btnFolder2'); if(b2) b2.onclick = pickDir; }
 }
 /* ---------- history ---------- */
 function saveHistory(c){
@@ -1340,8 +1404,9 @@ $('btnClearArchive').onclick = () => { const me = opName(); removeWhere(x=>(x.op
 $('btnClearMine').onclick = () => { const me = opName(); removeWhere(x=>(x.operator||'Без имени')===me, `Удалить все звонки оператора «${me}» ({n} разборов)?`); };
 $('btnArchive').onclick = () => { renderDays(); const c = $('daysCard'); const d = c.querySelector('details'); if(d) d.open = true; c.scrollIntoView({behavior:'smooth', block:'start'}); };
 storageWarning();
+$('btnFolder').onclick = pickDir;
 try{ if(!LS.get('first_seen', null)) LS.set('first_seen', Date.now()); }catch(e){}
-loadSettings(); prodInfo(); loadHist().then(()=>{ renderHistory(); updateArchiveBadge(); }, renderHistory);
+loadSettings(); prodInfo(); loadHist().then(()=>{ renderHistory(); updateArchiveBadge(); autoDir(); }, ()=>{ renderHistory(); autoDir(); });
 </script>
 </body>
 </html>
