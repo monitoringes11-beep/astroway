@@ -67,7 +67,7 @@ details.op summary button{font-size:12px;padding:4px 10px;font-weight:400}
 <body>
 <div class="wrap">
   <header>
-    <h1>🎧 Разбор звонков <small class="muted" style="font-weight:400">v54</small></h1>
+    <h1>🎧 Разбор звонков <small class="muted" style="font-weight:400">v55</small></h1>
     <span style="display:flex;gap:8px"><button class="primary" id="btnFolder" title="Где хранится архив на компьютере">📂 Папка архива</button><button class="primary" id="btnArchive" title="Все прошлые разборы по дням">🗂 Архив</button><button id="btnSettings">⚙️ Настройки</button></span>
   </header>
 
@@ -156,6 +156,7 @@ details.op summary button{font-size:12px;padding:4px 10px;font-weight:400}
     <div class="actions">
       <button class="primary" id="btnTrainee2" title="Выжимка по всем продажам и отказам этого оператора для супервайзеров">🎓 Резюме стажёра</button>
       <button id="btnCopy">📋 Копировать всё</button>
+      <button id="btnAI" onclick="copyForAI()" title="Полная расшифровка + правила + цены + задание одним текстом: вставьте в ChatGPT, Gemini или Claude">🤖 Скопировать для ИИ</button>
       <button class="primary btnAllWord" data-wlang="es" data-from-current="1" title="Один файл Word полностью на испанском: все звонки оператора + итог">📄 Word ES (todo en español)</button>
       <button class="primary btnAllWord" data-wlang="ru" data-from-current="1" title="Один файл Word полностью на русском: все звонки оператора + итог">📄 Word RU (всё на русском)</button>
       <button id="btnWord" title="Word только с тем, что открыто сейчас">📄 Word этого звонка</button>
@@ -396,8 +397,7 @@ async function chatJSON(system, user, opt){
     const fit = q.filter(m => est <= (TPM[m] || 8000)*0.95);
     if(fit.length && fit.length < q.length) q = [...fit, ...q.filter(m => !fit.includes(m))];
   }
-  let shrinks = 0;
-  for(let qi=0; qi<q.length; qi++){ const model = q[qi];
+  for(const model of q){
     try{
       const body = {model, temperature: 0.2, response_format: {type:'json_object'}, max_completion_tokens: opt.max || 3000,
         messages: [{role:'system',content:system},{role:'user',content:user}]};
@@ -411,15 +411,6 @@ async function chatJSON(system, user, opt){
     }catch(e){
       lastErr = e;
       if(/does not exist|not have access|decommissioned|not found|not supported|лимит/i.test(e.message)){ badModels.add(model); if(/^лимит /.test(e.message)) dayLimited = true; continue; }
-      // запрос не влез в лимит модели: Groq сообщает, на сколько — ужимаем текст звонка ровно настолько и пробуем ту же модель снова
-      if(e.message==='too large' && e.limit && opt.shrink && shrinks < 3 && !SMALL.test(model)){
-        const over = e.requested - Math.floor(e.limit*0.92);
-        const cpt = (system.length + user.length) / Math.max(1, e.requested - (opt.max || 3000)); // символов на токен
-        let newLen = Math.floor(user.length - over*cpt);
-        if(newLen < 3000 && (opt.max || 3000) > 2000){ newLen += Math.floor(((opt.max || 3000) - 2000)*cpt); opt = {...opt, max:2000}; } // ответ чуть короче — больше места для звонка
-        if(newLen >= 1500){ shrinks++; status('Звонок длинный — ужимаю конспект под бесплатный лимит Groq…');
-          try{ const u2 = await opt.shrink(user, newLen); if(u2 && u2.length < user.length){ user = u2; qi--; continue; } }catch(e2){} }
-      }
       if(/json|Unexpected|too large|reduce|context|tokens per minute|TPM/i.test(e.message)) continue;
       if(/Failed to fetch|NetworkError|Load failed|перегружен|50\d/i.test(e.message)) continue;
       throw e;
@@ -468,6 +459,67 @@ function wav(samples, rate){
   return new Blob([b],{type:'audio/wav'});
 }
 
+/* ---------- длинные звонки: полный текст с правилами и заданием для любого чата ИИ ---------- */
+const LONG_DLG = 10000; // больше — бесплатный Groq не разберёт звонок целиком
+const LONG_MSG = 'Длинный звонок: бесплатный Groq не может разобрать его целиком. Разбор — через кнопку «Скопировать для ИИ».';
+function aiPrompt(c){
+  const line = lineOf(c), L = LINES[line], turns = c.turns || [];
+  const prods = (line==='base' || line==='fiz') ? detectProducts(turns) : [];
+  const dur = turns.length ? Math.max(1, Math.round(turns[turns.length-1].start/60)) : 0;
+  const res = c.result==='ok' ? 'Оператор поставил этому звонку статус ПОДТВЕРЖДЕНИЕ. Проверь, правильно ли это по правилам.' : c.result==='no' ? 'Оператор поставил этому звонку статус ОТКАЗ. Проверь, правильно ли это по правилам (не должен ли быть Дубль, Перезвон и т.п.) и не слил ли оператор заказ.' : '';
+  const ctx = $('context').value ? `Оператор продаёт: ${$('context').value}.` : '';
+  let n = 0; const step = () => ++n + '. ';
+  return `Ты — опытный тренер по продажам и контролёр качества колл-центра Naturonica. Сделай ПОЛНЫЙ разбор телефонного звонка оператора${c.operator?` (${c.operator})`:''} строго по правилам компании, которые даны ниже. Разбери весь разговор от начала до конца.
+
+ЯЗЫК ОТВЕТА: весь разбор пиши на ИСПАНСКОМ — его читает оператор-стажёр; обращайся к нему на «tú», доброжелательно, как тренер. В самом конце добавь короткое резюме этого разбора на РУССКОМ для руководителя (5–7 предложений: сильные стороны и что доучить).
+
+СТРУКТУРА РАЗБОРА:
+${step()}Оценка звонка 1–10 и итог: что продано (курс, число упаковок, сумма в €) или «нет продажи»; сравни сумму с нормой группы (средний и минимальный чек), если применимо.
+${step()}Статус в CRM: какой статус должен стоять по правилам (Подтверждён, Отказ, Дубль, Перезвон, Проблема связи, Автоответчик, Отложенная доставка и т.п.), совпадает ли с поставленным и по каким фразам это видно.
+${step()}Резюме звонка в 3–4 предложениях: кто клиент и что ему нужно, что предложил оператор, как реагировал клиент, чем закончилось.
+${step()}Этапы продаж этой линии — КАЖДЫЙ этап с оценкой 1–10 и коротким комментарием (пропущенный этап — низкая оценка и пометка «пропущен»): ${L.es.split('|').join(' → ')}.
+${L.checks?step()+'Чек-лист входящей линии — по каждому пункту ✅/❌/➖ с коротким комментарием: '+L.checks+'\n':''}${L.regs?step()+'Чек-лист регламента — по каждому пункту ✅/❌/➖; есть ли признаки слива заказа; прозвучали ли слова-ловушки.\n':''}${step()}Что оператор сделал хорошо — с дословными цитатами.
+${step()}Ошибки оператора: дословная цитата → в чём ошибка (со ссылкой на правило компании) → как сказать лучше (готовая фраза на испанском).
+${step()}Возражения клиента: возражение → как ответил оператор → оценка (bien / parcial / mal) → сильный ответ по технике (присоединение, уточнение, аргумент, вопрос-закрытие).
+${prods.length?step()+'Продукт по скрипту ('+prods.join(', ')+'): что оператор сказал по скрипту (плюс), что важное пропустил, что сказал неверно или из «NO DIGA».\n':''}${step()}Конкретные рекомендации на следующий звонок (минимум 4).
+${step()}Улучшенный скрипт ключевого момента звонка (на испанском).
+
+ВАЖНО: опирайся только на то, что реально есть в разговоре, ничего не выдумывай. Все советы, фразы и скрипты должны строго соблюдать правила компании (не предлагай того, что они запрещают); цены — только из таблицы цен. Роли «Оператор/Клиент» в расшифровке расставлены автоматически — если где-то перепутаны, определяй по смыслу.
+
+${[ctx, res].filter(Boolean).join('\n')}
+ЛИНИЯ: ${L.name}
+${L.rules}
+${globalFor(rulesBlock())}${rulesBlock()}${priceBlock()}
+${prods.length ? productBlock(prods) : ''}
+==== РАСШИФРОВКА ЗВОНКА: ${c.name || ''}${dur?`, примерно ${dur} мин`:''} ====
+${dialogText(turns, {O:'Оператор', C:'Клиент'})}
+==== КОНЕЦ РАСШИФРОВКИ ====`;
+}
+async function copyText(t){
+  try{ await navigator.clipboard.writeText(t); return true; }
+  catch(e){ const ta = document.createElement('textarea'); ta.value = t; ta.style.cssText = 'position:fixed;left:-9999px'; document.body.appendChild(ta); ta.select();
+    let ok = false; try{ ok = document.execCommand('copy'); }catch(e2){} ta.remove(); return ok; }
+}
+async function copyForAI(){
+  if(!current || !current.turns) return;
+  const ok = await copyText(aiPrompt(current));
+  status(ok ? '📋 Скопировано для ИИ. Откройте ChatGPT, Gemini или Claude, вставьте (Ctrl+V) и отправьте — там будет полный разбор.' : '⚠️ Не удалось скопировать. Попробуйте ещё раз.', ok ? 100 : 0);
+  const n = document.getElementById('aiCopied'); if(n){ n.textContent = ok ? '✅ Скопировано! Теперь откройте чат ниже, вставьте (Ctrl+V) и отправьте.' : '⚠️ Не скопировалось — нажмите ещё раз.'; }
+}
+function aiPanel(c){
+  const min = c.turns && c.turns.length ? Math.round(c.turns[c.turns.length-1].start/60) : 0;
+  return `<div class="item" style="border:2px solid var(--accent,#4f46e5);padding:14px">
+    <h3 style="margin-top:0">📞 Длинный звонок${min?` (≈ ${min} мин)`:''} — разбор через чат ИИ</h3>
+    <p>Бесплатный Groq не может разобрать такой длинный звонок целиком, а урезанный разбор получается плохим. Поэтому сайт собрал всё нужное в один текст: <b>полную расшифровку, все правила компании, цены, скрипты продуктов и задание</b>.</p>
+    <ol style="margin:6px 0 10px 18px;padding:0"><li>Нажмите «📋 Скопировать для ИИ».</li><li>Откройте любой бесплатный чат: ChatGPT, Gemini или Claude.</li><li>Вставьте (Ctrl+V) и отправьте. Разбор придёт на испанском, в конце — короткое резюме на русском.</li></ol>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <button class="primary" onclick="copyForAI()">📋 Скопировать для ИИ</button>
+      <a href="https://chatgpt.com/" target="_blank" rel="noopener"><button>ChatGPT ↗</button></a>
+      <a href="https://gemini.google.com/app" target="_blank" rel="noopener"><button>Gemini ↗</button></a>
+      <a href="https://claude.ai/new" target="_blank" rel="noopener"><button>Claude ↗</button></a>
+    </div>
+    <p class="muted" id="aiCopied" style="margin:8px 0 0"></p></div>`;
+}
 /* ---------- pipeline ---------- */
 /* ---------- расшифровка в браузере: Whisper (Transformers.js) на видеокарте, без лимитов Groq ---------- */
 const TJS_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js';
@@ -736,26 +788,6 @@ const T = {
   es:{O:'Operador',C:'Cliente',title:'ANÁLISIS DE LA LLAMADA',score:'Puntuación',outcome:'Resultado',stages:'Etapas de la venta',strengths:'Lo que hiciste bien',mistakes:'Errores del operador',noMistakes:'Sin errores evidentes',better:'Mejor así',objections:'Objeciones del cliente',noObj:'No hubo objeciones',op:'Operador',strong:'Respuesta recomendada',recs:'Recomendaciones',script:'Guion mejorado',dialog:'DIÁLOGO',lang:'español',resume:'Resumen de la llamada',resumes:'Resumen de cada llamada',overall:'Resumen general de todas las llamadas',sum:'Análisis global del operador',calls:'llamadas',avg:'Puntuación media',rec:'Errores que se repiten',where:'Dónde',fix:'Cómo corregirlo',phrase:'Frase',objs:'Objeciones típicas',often:'Frecuencia',prio:'Prioridades principales',plan:'Plan de entrenamiento',perCall:'Puntuación por llamada',
       stageNames:'Saludo y contacto|Detección de necesidades|Presentación|Manejo de objeciones|Cierre / siguiente paso',verdicts:'bien|parcial|mal'}
 };
-const CONDENSE_PROMPT = `Ты помогаешь тренеру по продажам. Тебе дают кусок расшифровки звонка оператора колл-центра с клиентом. Сделай подробный конспект этого куска, чтобы по нему можно было оценить работу оператора, НЕ слушая звонок. Сохраняй язык оригинала. Обязательно дословно цитируй: приветствие и представление оператора, вопросы о потребностях и ответы клиента, ключевые фразы презентации (что говорилось о продукте и как его принимать), все названные цены и курсы, каждое возражение клиента и каждый ответ оператора, просьбы о перезвоне, прощание и итог (продажа/отказ, сумма, адрес, сроки доставки). Пиши по порядку с временными метками. Ничего не выдумывай.
-Верни JSON: {"notes":"конспект"}`;
-async function condenseDialog(dlg, budget){
-  budget = budget || 6500; // итоговый конспект должен влезть в бесплатный лимит Groq вместе с правилами
-  const parts = []; let cur = '';
-  dlg.split('\n').forEach(l => { if(cur.length + l.length > 9000 && cur){ parts.push(cur); cur=''; } cur += l + '\n'; });
-  if(cur) parts.push(cur);
-  const per = Math.max(700, Math.floor(budget/parts.length));
-  const notes = [];
-  for(let i=0;i<parts.length;i++){
-    status(`Длинный звонок: готовлю конспект (часть ${i+1} из ${parts.length})…`, 76+6*i/parts.length);
-    try{ const r = await chatJSON(CONDENSE_PROMPT + `\nДлина конспекта этой части — не больше ${per} символов.`, `Часть ${i+1} из ${parts.length}:\n` + parts[i], {small:true, max:Math.min(1800, Math.ceil(per/2.5)+300)}); notes.push(`— Часть ${i+1} —\n` + clip(r.notes||'', per+300)); }
-    catch(e){ notes.push(`— Часть ${i+1} —\n` + parts[i].slice(0, Math.min(3500, per))); }
-  }
-  let out = notes.join('\n');
-  // очень длинный звонок (30 мин и больше): сжимаем конспекты ещё раз
-  if(out.length > budget + 1500){ status('Длинный звонок: собираю общий конспект…', 82);
-    try{ const r = await chatJSON(CONDENSE_PROMPT + `\nТебе дают конспекты частей одного длинного звонка. Сведи их в один конспект всего звонка по порядку, не больше ${budget} символов, сохрани ключевые дословные цитаты.`, out.slice(0, 20000), {small:true, max:2500}); if(r.notes) out = r.notes; }catch(e){} }
-  return clip(out, budget + 1500);
-}
 function priceBlock(){
   const t = (LS.get('prices','')||'').trim();
   return t ? `\nТАБЛИЦА ЦЕН (точные цены по группам). Называй и проверяй цены ТОЛЬКО по этой таблице, для группы этого звонка — её строку; если оператор назвал цену не по таблице — это ошибка; в советах и скриптах пиши только цены из таблицы:\n${t}\n` : `\nТАБЛИЦЫ ЦЕН НЕТ: не выдумывай конкретные цены за количество упаковок; в советах пиши «по прайсу группы» вместо суммы.\n`;
@@ -811,9 +843,9 @@ async function analyze(turns, language, lang, line, result){
   lang = lang || 'es'; const t = T[lang]; const L = LINES[line||'ol'];
   const ctx = $('context').value ? `Оператор продаёт: ${$('context').value}.\n` : '';
   const resTxt = result==='ok' ? 'Оператор поставил этому звонку статус ПОДТВЕРЖДЕНИЕ (заказ подтверждён). Проверь, правильно ли это по правилам.\n' : result==='no' ? 'Оператор поставил этому звонку статус ОТКАЗ. Проверь, правильно ли это по правилам (не должен ли быть Дубль, Перезвон и т.п.) и не слил ли оператор заказ.\n' : '';
-  let dlg = dialogText(turns, {O:'Оператор', C:'Клиент'}), condensed = false;
-  if(dlg.length > 10000){ dlg = await condenseDialog(dlg); condensed = true; }
-  let src = ctx + resTxt + (condensed ? 'Ниже КОНСПЕКТ всего разговора с дословными цитатами (звонок длинный). Разбери весь разговор от начала до конца.\n' : 'Разбери ВЕСЬ разговор от начала до конца, включая его конец.\n') + dlg;
+  const dlg = dialogText(turns, {O:'Оператор', C:'Клиент'});
+  if(dlg.length > LONG_DLG) return {long:true, error: LONG_MSG}; // длинный звонок не влезает в бесплатный Groq — разбор через «Скопировать для ИИ»
+  const src = ctx + resTxt + 'Разбери ВЕСЬ разговор от начала до конца, включая его конец.\n' + dlg;
   const rl = L.rules.split('\n');
   const stagesText = rl[0], presText = rl.filter(x => x.startsWith('ПРЕДСТАВЛЕНИЕ')).join('\n'), restText = rl.slice(1).filter(x => !x.startsWith('ПРЕДСТАВЛЕНИЕ')).join('\n');
   const head = `ВЕСЬ отчёт пиши строго на языке: ${t.lang}. Готовые фразы для оператора ("better", "better_response", "script") пиши на языке самого звонка${language?` (${language})`:''}. Опирайся на цитаты из разговора, не выдумывай того, чего не было.`;
@@ -837,18 +869,7 @@ ${presText}
 "objections":[{"objection":"возражение клиента","operator_response":"как ответил оператор","verdict":"${t.verdicts}","better_response":"сильный ответ по технике (присоединение, уточнение, аргумент, вопрос-закрытие)"}],
 "recommendations":["конкретные советы оператору на следующий звонок"],
 "script":"короткий улучшенный вариант ключевого момента звонка"}`;
-  const head0 = src.slice(0, src.length - dlg.length);
-  const shrink = async (u, len) => { // сжать текст звонка до len символов (вместе с шапкой)
-    const want = Math.max(1200, len - head0.length);
-    let d = dlg;
-    try{ const r = await chatJSON(CONDENSE_PROMPT + `\nСократи этот конспект/расшифровку звонка до ${want} символов, сохранив порядок разговора, все возражения клиента, ответы оператора, цены и итог, и ключевые дословные цитаты.`, d.slice(0, 26000), {small:true, max:Math.min(2500, Math.ceil(want/2.5)+200)});
-      if(r.notes && r.notes.length < d.length) d = r.notes; }catch(e){}
-    if(d.length > want){ const h = Math.floor(want*0.55); d = d.slice(0, h) + '\n[…]\n' + d.slice(d.length - (want - h)); } // начало и конец звонка важнее всего
-    dlg = d; condensed = true;
-    src = head0.replace('Разбери ВЕСЬ разговор от начала до конца, включая его конец.\n', 'Ниже КОНСПЕКТ всего разговора с дословными цитатами (звонок длинный). Разбери весь разговор от начала до конца.\n') + d;
-    return src;
-  };
-  const rep = await chatJSON(sysCore, src, {max:2600, shrink});
+  const rep = await chatJSON(sysCore, src, {max:2600});
   // запрос 2: статусы, регламент и скрипт продукта (отдельно, чтобы каждый запрос влезал в бесплатный лимит)
   const prods = (line==='base' || line==='fiz') ? detectProducts(turns) : []; // эти скрипты только для второй линии (База и Физика)
   status(lang==='es'?'Проверяю статус, регламент и продукт…':'Проверяю статус, регламент и скрипт продукта…', 92);
@@ -868,7 +889,7 @@ ${L.regs?`"crm_status":"какой статус по регламенту нуж
 ${prods.length?`"product_check":{"product":"какой продукт обсуждали","presentation":"насколько презентация соответствует скрипту продукта (коротко)","used":["что из скрипта продукта оператор сказал (это плюс оператору)"],"missed":["что важное из скрипта продукта оператор пропустил"],"wrong":["что сказано неверно или запрещено в «NO DIGA»: цитата → как правильно по скрипту"]},`:''}
 "extra_mistakes":[{"quote":"цитата оператора","problem":"нарушение регламента/правил статусов${prods.length?'/скрипта продукта':''}","better":"как правильно"}]}`;
   try{
-    const chk = await chatJSON(sysCheck, src, {max:2500, shrink});
+    const chk = await chatJSON(sysCheck, src, {max:2500});
     ['status_audit','crm_status','drain','trap_words','checklist','product_check'].forEach(k => { if(chk[k]!==undefined) rep[k] = chk[k]; });
     const seen = new Set((rep.mistakes||[]).map(m => (m.quote||'').slice(0,40)));
     (chk.extra_mistakes||[]).forEach(m => { if(m && m.problem && !seen.has((m.quote||'').slice(0,40))) (rep.mistakes = rep.mistakes||[]).push(m); });
@@ -923,9 +944,10 @@ async function runMany(files){
     let it; try{ it = await run(files[i], `Звонок ${i+1} из ${files.length}: `, true); }catch(e){ it = {name:files[i].name, report:{error:e.message}}; }
     items.push(it);
     const r = it && it.report;
-    if(r && !r.error) row(i,'✅',`готов · ${r.score??'—'}/10`); else row(i,'❌','не разобран: '+((r&&r.error)||'неизвестная ошибка'));
+    if(r && !r.error) row(i,'✅',`готов · ${r.score??'—'}/10`); else if(r && r.long) row(i,'📋','длинный звонок — откройте его в архиве и нажмите «Скопировать для ИИ»'); else row(i,'❌','не разобран: '+((r&&r.error)||'неизвестная ошибка'));
   }
   const ok = items.filter(x=>x && x.report && !x.report.error);
+  if(!ok.length && items.some(x=>x && x.report && x.report.long)){ status('📋 Длинные звонки разбираются через чат ИИ: откройте звонок в архиве и нажмите «🤖 Скопировать для ИИ».',100); return; }
   if(!ok.length){ status('⚠️ Ни один звонок не удалось разобрать — причина указана у каждого звонка в очереди выше.',0); return; }
   const lang = 'ru'; // общий итог по всем звонкам — сначала на русском, испанский по кнопке
   const calls = ok.map(x=>({id:x.id, name:x.name, score:x.report.score, report:x.report}));
@@ -1052,13 +1074,15 @@ function render(c){
     if(c.trainee || c.multi){ bru.textContent='🇷🇺 Русский'; bes.textContent='🇪🇸 Español (по желанию)'; bes.before(bru); }
     else { bes.textContent='🇪🇸 Español'; bru.textContent='🇷🇺 Русский (по желанию)'; bru.before(bes); } }
   $('btnSwap').classList.toggle('hidden', !!(c.multi||c.trainee));
+  $('btnAI').classList.toggle('hidden', !!(c.multi||c.trainee));
   document.querySelector('[data-tab=dialog]').textContent = (c.multi||c.trainee) ? 'Звонки' : 'Диалог';
   if(c.trainee) return renderTrainee(c);
   if(c.multi) return renderSummary(c);
   $('tab-dialog').innerHTML = `<p class="muted">${esc(c.name)} · ${esc(c.date)}${c.language?' · '+esc(c.language):''}</p>` +
     c.turns.map(x=>`<div class="turn ${x.r==='O'?'op':'cl'}"><div class="who">${x.r==='O'?t.O:t.C}<small>${fmt(x.start)}</small></div><div class="msg">${esc(x.t)}</div></div>`).join('');
   const r = c.report||{};
-  if(r.error){ $('tab-report').innerHTML = `<p class="bad">Анализ не удался: ${esc(r.error)}</p><button onclick="reanalyze()">Повторить анализ</button>`; return; }
+  if(r.long){ $('tab-report').innerHTML = aiPanel(c); return; }
+  if(r.error){ $('tab-report').innerHTML = `<p class="bad">Анализ не удался: ${esc(r.error)}</p><button onclick="reanalyze()">Повторить анализ</button> <button onclick="copyForAI()">📋 Скопировать для ИИ</button>`; return; }
   const list = a => (a&&a.length)?'<ul>'+a.map(x=>`<li>${esc(x)}</li>`).join('')+'</ul>':'<p class="muted">—</p>';
   $('tab-report').innerHTML = `
     <div class="row" style="align-items:center">
