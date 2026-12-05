@@ -26,7 +26,6 @@ class DreamSymbol {
 class DreamBase {
   static List<DreamSymbol> symbols = [];
   static const asset = 'assets/dreams_ru.json';
-  static const _missedKey = 'astroway-missed-dreams';
 
   static Future<void> loadAsset() async => load(await rootBundle.loadString(asset));
 
@@ -36,14 +35,17 @@ class DreamBase {
 
   /// Запоминаем на устройстве сны, для которых не нашлось символа,
   /// чтобы пополнять базу в первую очередь этими словами.
-  static Future<void> logMissed(String text) async {
+  /// [key] свой у каждого профиля (Store.missedKeyFor), чтобы сны одного
+  /// члена семьи не попадали в отзыв другого.
+  static Future<void> logMissed(String text, {required String key}) async {
     final p = await SharedPreferences.getInstance();
-    final list = p.getStringList(_missedKey) ?? [];
+    final list = p.getStringList(key) ?? [];
     list.add(text);
-    await p.setStringList(_missedKey, list.length > 100 ? list.sublist(list.length - 100) : list);
+    await p.setStringList(key, list.length > 100 ? list.sublist(list.length - 100) : list);
   }
 
-  static Future<List<String>> missed() async => (await SharedPreferences.getInstance()).getStringList(_missedKey) ?? [];
+  static Future<List<String>> missed({required String key}) async =>
+      (await SharedPreferences.getInstance()).getStringList(key) ?? [];
 }
 
 String _norm(String s) => s.toLowerCase().replaceAll('ё', 'е');

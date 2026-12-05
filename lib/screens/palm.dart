@@ -45,10 +45,27 @@ class _PalmScreenState extends State<PalmScreen> {
   }
 
   Future<void> _pick(ImageSource src) async {
-    final x = await ImagePicker().pickImage(source: src, maxWidth: 1600, imageQuality: 85);
+    XFile? x;
+    try {
+      x = await ImagePicker().pickImage(source: src, maxWidth: 1600, imageQuality: 85);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Нет доступа к камере или галерее. Разреши его в настройках телефона.')),
+        );
+      }
+      return;
+    }
     if (x == null) return;
+    final path = x.path;
+    if (!mounted) {
+      try {
+        File(path).deleteSync(); // экран уже закрыт: фото не нужно
+      } catch (_) {}
+      return;
+    }
     if (_noSave) _deletePhoto();
-    setState(() => _photo = File(x.path));
+    setState(() => _photo = File(path));
   }
 
   Future<void> _answer(String line, String variant) async {

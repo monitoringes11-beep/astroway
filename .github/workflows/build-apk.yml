@@ -32,7 +32,22 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
-      - run: flutter build apk --release --dart-define=TG_TOKEN=${{ secrets.TG_TOKEN }} --dart-define=TG_CHAT=${{ secrets.TG_CHAT }}
+      # Ключ подписи из секретов (если заданы). Без них — тестовая сборка с отладочной подписью.
+      - name: Ключ подписи
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > android/app/release.jks
+            printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+              "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > android/key.properties
+          fi
+
+      # В APK попадает только адрес сервера отзывов (не секрет). Ключ бота живёт на сервере.
+      - run: flutter build apk --release --dart-define=FEEDBACK_URL=${{ vars.FEEDBACK_URL }}
 
       - name: Переименовать файл
         run: cp build/app/outputs/flutter-apk/app-release.apk AstroWay-test.apk

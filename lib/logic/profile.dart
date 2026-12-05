@@ -77,7 +77,10 @@ class Store {
   static const _profilesKey = 'astroway-profiles';
   static const _activeKey = 'astroway-active';
   static const _toneKey = 'astroway-tone-easy';
-  static const _largeKey = 'astroway-large-font';
+  // Ручной выбор крупного шрифта. Старый ключ 'astroway-large-font' перезаписывался
+  // автоматически при каждом входе, поэтому не читаем его.
+  static const _largeKey = 'astroway-large-font-manual';
+  static const _legacyMissedKey = 'astroway-missed-dreams';
   static const legacyId = 'main';
 
   final SharedPreferences prefs;
@@ -89,6 +92,9 @@ class Store {
 
   /// Старые версии хранили один профиль: переносим его в список и делаем активным.
   void _migrate() {
+    // общий для всех профилей список «не нашлось в соннике» мог смешивать сны членов семьи
+    if (prefs.containsKey(_legacyMissedKey)) prefs.remove(_legacyMissedKey);
+    if (prefs.containsKey('astroway-large-font')) prefs.remove('astroway-large-font');
     final raw = prefs.getString(_legacyProfileKey);
     if (raw == null || prefs.getString(_profilesKey) != null) return;
     try {
@@ -151,6 +157,7 @@ class Store {
   Future<void> deleteProfile(String id) async {
     await _saveAll(profiles.where((e) => e.id != id).toList());
     await prefs.remove(memoryKeyFor(id));
+    await prefs.remove(missedKeyFor(id));
     if (prefs.getString(_activeKey) == id) await logout();
   }
 
@@ -166,6 +173,10 @@ class Store {
 
   /// Ответы волшебнице у каждого профиля свои. Старый единственный профиль сохраняет прежний ключ.
   static String memoryKeyFor(String id) => id == legacyId ? 'astroway-answers' : 'astroway-answers-$id';
+
+  /// Сны, для которых не нашлось символа, тоже у каждого профиля свои.
+  /// Старый общий список ('astroway-missed-dreams') удаляется в _migrate: чей он, уже не понять.
+  static String missedKeyFor(String id) => 'astroway-missed-dreams-$id';
 
   bool get easyTone => prefs.getBool(_toneKey) ?? false;
   Future<void> setEasyTone(bool v) => prefs.setBool(_toneKey, v);

@@ -115,7 +115,7 @@ class _SunMoonScreenState extends State<SunMoonScreen> {
                           final t = _note.text.trim();
                           if (t.isEmpty) return;
                           await widget.app.memory.add(WitchAnswer(now, [moon.name], t, 'moon'));
-                          setState(() => _saved = true);
+                          if (mounted) setState(() => _saved = true);
                         },
                   child: Text(_saved ? '★ Сохранено в дневник' : '☆ В дневник'),
                 ),

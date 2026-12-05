@@ -32,12 +32,14 @@ class AppState extends ChangeNotifier {
   /// Память волшебницы активного профиля.
   WitchMemory get memory => WitchMemory(store.prefs, Store.memoryKeyFor(store.activeId ?? Store.legacyId));
 
+  /// Куда записываются сны активного профиля, для которых не нашлось символа.
+  String get missedKey => Store.missedKeyFor(store.activeId ?? Store.legacyId);
+
   /// Уведомления пересобираются при каждой смене профиля, кода или тона.
   Future<void> refreshNotices() => Notifier.refresh(prefs: store.prefs, entry: store.active, easy: store.easyTone);
 
   Future<void> addProfile(Profile p) async {
     await store.addProfile(p);
-    await store.setLargeFont(p.ageOn(DateTime.now()) >= 50);
     Notifier.askOnce(store.prefs);
     refreshNotices();
     notifyListeners();
@@ -45,7 +47,6 @@ class AppState extends ChangeNotifier {
 
   Future<void> login(ProfileEntry e) async {
     await store.login(e.id);
-    await store.setLargeFont(e.profile.ageOn(DateTime.now()) >= 50);
     refreshNotices();
     notifyListeners();
   }
@@ -70,6 +71,7 @@ class AppState extends ChangeNotifier {
 
   bool get easy => store.easyTone;
 
+  /// Крупный шрифт: что человек выбрал сам, а если не выбирал — автоматически для 50+.
   bool get large {
     final saved = store.largeFont;
     if (saved != null) return saved;
@@ -79,7 +81,6 @@ class AppState extends ChangeNotifier {
 
   Future<void> saveProfile(Profile p) async {
     await store.saveProfile(p);
-    await store.setLargeFont(p.ageOn(DateTime.now()) >= 50);
     Notifier.askOnce(store.prefs);
     refreshNotices();
     notifyListeners();

@@ -54,18 +54,23 @@ DreamReading interpretDream(String text, Profile p, DateTime now, WitchMemory me
       '${p.name}, ${_phaseText(moon.phase)} Для знака ${sign.name} этот сон советует '
       'довериться интуиции и не спешить с решениями ближайшие три дня.';
 
+  // если пол не указан, пишем обе формы: «связал(а)»
+  final ending = switch (p.gender) {
+    Gender.female => 'а',
+    Gender.male => '',
+    Gender.unspecified => '(а)',
+  };
   String? memoryLine;
   final prev = memory.recallFor(names);
   if (prev != null) {
     final same = prev.symbols.where(names.contains).toList();
     if (same.isNotEmpty) {
-      final verb = p.isFemale ? 'связала' : 'связал';
       memoryLine =
-          'Волшебница помнит: ${_dateRu(prev.date)} ты $verb образ «${same.first}» с: «${prev.answer}». '
+          'Волшебница помнит: ${_dateRu(prev.date)} ты связал$ending образ «${same.first}» с: «${prev.answer}». '
           'Сегодня он снова рядом, возможно, тема ещё не закрыта.';
     } else {
       memoryLine =
-          'Волшебница помнит: ${_dateRu(prev.date)} ты писал${p.isFemale ? 'а' : ''}: «${prev.answer}». '
+          'Волшебница помнит: ${_dateRu(prev.date)} ты писал$ending: «${prev.answer}». '
           'Посмотри, нет ли связи с сегодняшним сном.';
     }
   }

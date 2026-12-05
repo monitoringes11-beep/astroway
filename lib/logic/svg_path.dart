@@ -20,6 +20,8 @@ Path parseSvgPath(String d) {
         path.cubicTo(n(), n(), n(), n(), n(), n());
       case 'Z':
         path.close();
+        // после Z нужна новая команда; число без команды пропускаем, иначе цикл не закончится
+        if (i < tokens.length && !RegExp(r'[MLCZ]').hasMatch(tokens[i])) i++;
     }
   }
   return path;

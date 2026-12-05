@@ -147,7 +147,7 @@ Horoscope horoscopeFor(int sign, DateTime date, {bool week = false, bool easy = 
 List<(String, String)> dailyHoroscope(int sign, DateTime date, {bool easy = false}) {
   final key = '${signs[sign].name}|${dayKey(date)}|daily';
   final sun = sunEnergyFor(date).index;
-  final moon = moonFor(date).phase.index;
+  final moon = phaseOfDay(date).index; // фаза на начало суток: текст не меняется в течение дня
   final el = sign % 4;
   String fill(String s) => s
       .replaceAll('{day}', weekdayNames[date.weekday - 1])

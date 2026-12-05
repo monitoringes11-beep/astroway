@@ -49,13 +49,14 @@ class _FeedbackScreenState extends State<FeedbackScreen> {
   String? _mood;
   final _kinds = <String>{};
   final _sections = <String>{};
-  bool _withMissed = true;
+  // Тексты снов личные: по умолчанию не отправляем, человек сам видит их и решает.
+  bool _withMissed = false;
   List<String> _missed = [];
 
   @override
   void initState() {
     super.initState();
-    DreamBase.missed().then((m) {
+    DreamBase.missed(key: widget.app.missedKey).then((m) {
       if (mounted) setState(() => _missed = m.reversed.take(20).toList());
     });
   }
@@ -167,7 +168,7 @@ class _FeedbackScreenState extends State<FeedbackScreen> {
                     Checkbox(value: _withMissed, onChanged: (v) => setState(() => _withMissed = v ?? false)),
                     Expanded(
                       child: Text(
-                        'Добавить слова, которых не нашлось в соннике (${_missed.length})',
+                        'Добавить сны, для которых не нашлось толкования (${_missed.length})',
                         style: const TextStyle(color: AW.soft),
                       ),
                     ),
@@ -175,6 +176,18 @@ class _FeedbackScreenState extends State<FeedbackScreen> {
                 ),
               ),
             ),
+            if (_withMissed)
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AW.gold.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  'Уйдёт вместе с отзывом:\n${_missed.map((m) => '• $m').join('\n')}',
+                  style: const TextStyle(color: AW.soft, fontSize: 12.5, height: 1.35),
+                ),
+              ),
           ],
           const SizedBox(height: 12),
           FilledButton(
@@ -183,7 +196,7 @@ class _FeedbackScreenState extends State<FeedbackScreen> {
           ),
           const SizedBox(height: 10),
           const Text(
-            'Отзыв уйдёт прямо из приложения. Имя и дата рождения не отправляются.',
+            'Отзыв уйдёт на сервер AstroWay. Имя и дата рождения не отправляются.',
             style: TextStyle(color: AW.soft, fontSize: 12.5),
           ),
         ],

@@ -49,11 +49,15 @@ class _OmensScreenState extends State<OmensScreen> {
           });
         }
       },
-      onError: (e) => setState(() {
-        _listening = false;
-        _voiceHint = 'Не получилось распознать. Попробуй ещё раз или напиши текстом.';
-      }),
+      onError: (e) {
+        if (!mounted) return;
+        setState(() {
+          _listening = false;
+          _voiceHint = 'Не получилось распознать. Попробуй ещё раз или напиши текстом.';
+        });
+      },
     );
+    if (!mounted) return;
     if (!ok) {
       setState(() => _voiceHint = 'Нет доступа к микрофону. Разреши его в настройках или напиши текстом.');
       return;
@@ -69,10 +73,13 @@ class _OmensScreenState extends State<OmensScreen> {
         listenFor: const Duration(seconds: 30),
         pauseFor: const Duration(seconds: 3),
       ),
-      onResult: (r) => setState(() {
-        _query.text = r.recognizedWords;
-        _selected = null;
-      }),
+      onResult: (r) {
+        if (!mounted) return;
+        setState(() {
+          _query.text = r.recognizedWords;
+          _selected = null;
+        });
+      },
     );
   }
 
@@ -325,7 +332,7 @@ class _OmenCardState extends State<_OmenCard> {
                     final text = _note.text.trim();
                     if (text.isEmpty) return;
                     await widget.app.memory.add(WitchAnswer(DateTime.now(), [o.name], text, 'omen'));
-                    setState(() => _saved = true);
+                    if (mounted) setState(() => _saved = true);
                   },
             child: Text(_saved ? '★ Сохранено в дневник' : '☆ В дневник'),
           ),

@@ -49,11 +49,15 @@ class _DreamScreenState extends State<DreamScreen> {
           if (_heard.trim().isNotEmpty && _reading?.text != _heard.trim()) _interpret(_heard.trim());
         }
       },
-      onError: (e) => setState(() {
-        _listening = false;
-        _voiceError = 'Не получилось распознать речь. Попробуй ещё раз или напиши сон текстом.';
-      }),
+      onError: (e) {
+        if (!mounted) return;
+        setState(() {
+          _listening = false;
+          _voiceError = 'Не получилось распознать речь. Попробуй ещё раз или напиши сон текстом.';
+        });
+      },
     );
+    if (!mounted) return;
     if (!ok) {
       setState(
         () => _voiceError = 'Нет доступа к микрофону. Разреши его в настройках телефона или напиши сон текстом.',
@@ -72,7 +76,9 @@ class _DreamScreenState extends State<DreamScreen> {
         listenFor: const Duration(minutes: 2),
         pauseFor: const Duration(seconds: 5),
       ),
-      onResult: (r) => setState(() => _heard = r.recognizedWords),
+      onResult: (r) {
+        if (mounted) setState(() => _heard = r.recognizedWords);
+      },
     );
   }
 
@@ -83,7 +89,7 @@ class _DreamScreenState extends State<DreamScreen> {
       _answer.clear();
       _saved = false;
     });
-    if (_reading!.symbols.isEmpty) DreamBase.logMissed(text);
+    if (_reading!.symbols.isEmpty) DreamBase.logMissed(text, key: widget.app.missedKey);
   }
 
   Future<void> _saveAnswer() async {
@@ -91,7 +97,7 @@ class _DreamScreenState extends State<DreamScreen> {
     final a = _answer.text.trim();
     if (r == null || a.isEmpty) return;
     await widget.app.memory.add(WitchAnswer(DateTime.now(), r.symbolNames, a, 'dream'));
-    setState(() => _saved = true);
+    if (mounted) setState(() => _saved = true);
   }
 
   @override

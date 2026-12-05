@@ -3,19 +3,32 @@ import 'dart:io';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Отправка отзывов прямо из приложения в Telegram владельцу через его бота.
-/// Ключ бота и номер чата подставляются при сборке из секретных настроек GitHub
-/// (--dart-define), в открытом коде их нет, и человек их нигде не видит.
-/// Без интернета или пока бот не подключён отзыв ждёт в очереди и уходит сам позже.
+/// Отправка отзывов из приложения на сервер обратной связи владельца
+/// (сервер уже пересылает их в Telegram: см. server/feedback_proxy.js).
+///
+/// Ключ Telegram-бота в приложение НЕ кладём: всё, что попадает в APK
+/// (в том числе через --dart-define), можно достать из файла. В сборку
+/// подставляется только адрес сервера FEEDBACK_URL, он не секретный.
+/// Без интернета или пока адрес не задан отзыв ждёт в очереди и уходит сам позже.
 class FeedbackSender {
-  static const _botToken = String.fromEnvironment('TG_TOKEN');
-  static const _chatId = String.fromEnvironment('TG_CHAT');
+  static const _endpoint = String.fromEnvironment('FEEDBACK_URL');
   static const _queueKey = 'astroway-feedback-queue';
+  static const _maxQueue = 20;
 
-  static bool get configured => _botToken.isNotEmpty && _chatId.isNotEmpty;
+  static bool get configured => _endpoint.startsWith('https://');
 
   /// Для тестов можно подменить отправку.
   static Future<bool> Function(Map<String, String>) transport = _post;
+
+  /// Все операции с очередью идут строго по одной, чтобы отзывы
+  /// не терялись и не уходили дважды.
+  static Future<void> _lock = Future.value();
+
+  static Future<T> _serial<T>(Future<T> Function() job) {
+    final result = _lock.then((_) => job());
+    _lock = result.then((_) {}, onError: (_) {});
+    return result;
+  }
 
   static String messageText(Map<String, String> fields) =>
       ['📝 AstroWay: новый отзыв', for (final e in fields.entries) '${e.key}: ${e.value}'].join('\n');
@@ -24,14 +37,12 @@ class FeedbackSender {
     if (!configured) return false;
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
     try {
-      final req = await client.postUrl(Uri.parse('https://api.telegram.org/bot$_botToken/sendMessage'));
+      final req = await client.postUrl(Uri.parse(_endpoint));
       req.headers.contentType = ContentType.json;
-      req.add(utf8.encode(jsonEncode({'chat_id': _chatId, 'text': messageText(fields)})));
+      req.add(utf8.encode(jsonEncode({'text': messageText(fields)})));
       final res = await req.close().timeout(const Duration(seconds: 20));
-      final body = await res.transform(utf8.decoder).join();
-      if (res.statusCode != 200) return false;
-      final j = jsonDecode(body);
-      return j is Map && j['ok'] == true;
+      await res.drain<void>();
+      return res.statusCode >= 200 && res.statusCode < 300;
     } catch (_) {
       return false;
     } finally {
@@ -40,24 +51,30 @@ class FeedbackSender {
   }
 
   /// Отправляет отзыв. Если не вышло, кладёт в очередь и возвращает false.
-  static Future<bool> send(Map<String, String> fields) async {
-    await flushQueue();
+  static Future<bool> send(Map<String, String> fields) => _serial(() async {
+    await _flush();
     if (await transport(fields)) return true;
     final p = await SharedPreferences.getInstance();
-    final q = p.getStringList(_queueKey) ?? [];
-    final all = [...q, jsonEncode(fields)];
-    await p.setStringList(_queueKey, all.length > 20 ? all.sublist(all.length - 20) : all);
+    final all = [...p.getStringList(_queueKey) ?? <String>[], jsonEncode(fields)];
+    await p.setStringList(_queueKey, all.length > _maxQueue ? all.sublist(all.length - _maxQueue) : all);
     return false;
-  }
+  });
 
   /// Пробует отправить всё, что ждёт в очереди.
-  static Future<void> flushQueue() async {
+  static Future<void> flushQueue() => _serial(_flush);
+
+  static Future<void> _flush() async {
     final p = await SharedPreferences.getInstance();
     final q = p.getStringList(_queueKey) ?? [];
     if (q.isEmpty) return;
     final left = <String>[];
     for (final raw in q) {
-      final fields = (jsonDecode(raw) as Map).map((k, v) => MapEntry('$k', '$v'));
+      Map<String, String> fields;
+      try {
+        fields = (jsonDecode(raw) as Map).map((k, v) => MapEntry('$k', '$v'));
+      } catch (_) {
+        continue; // повреждённую запись выбрасываем, остальные отправляем
+      }
       if (!await transport(fields)) left.add(raw);
     }
     await p.setStringList(_queueKey, left);
