@@ -40,10 +40,21 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          # показываем только «задан / не задан», значения секретов в журнал не попадают
+          for n in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -n "${!n}" ]; then echo "$n: задан"; else echo "$n: НЕ задан"; fi
+          done
           if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > android/app/release.jks
+            if [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+              echo "::error::Ключ задан, но не хватает KEYSTORE_PASSWORD, KEY_ALIAS или KEY_PASSWORD"
+              exit 1
+            fi
+            echo "$KEYSTORE_BASE64" | tr -d ' \r\n' | base64 -d > android/app/release.jks
             printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
               "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > android/key.properties
+            echo "Сборка будет подписана ключом релиза"
+          else
+            echo "::warning::Секрет KEYSTORE_BASE64 не найден: сборка подписана отладочным ключом, Google Play её не примет"
           fi
 
       # В APK попадает только адрес сервера отзывов (не секрет). Ключ бота живёт на сервере.
