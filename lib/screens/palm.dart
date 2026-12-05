@@ -13,7 +13,7 @@ import '../widgets/share_card.dart';
 
 enum PalmTab { scheme, type, photo }
 
-/// «Тайны ладони»: схема линий, тип руки и 💎 разбор по своему фото.
+/// «Тайны ладони»: схема линий, тип руки и разбор по своему фото.
 /// Фото обрабатывается только на телефоне и по умолчанию удаляется при выходе.
 class PalmScreen extends StatefulWidget {
   final AppState app;
@@ -93,7 +93,7 @@ class _PalmScreenState extends State<PalmScreen> {
               for (final (t, label) in [
                 (PalmTab.scheme, 'Схема линий'),
                 (PalmTab.type, 'Тип руки'),
-                (PalmTab.photo, '💎 По фото'),
+                (PalmTab.photo, 'По фото'),
               ])
                 ChoiceChip(
                   label: Text(label),
@@ -312,8 +312,6 @@ class _PalmScreenState extends State<PalmScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Label('Премиум · в подписке'),
-          const SizedBox(height: 6),
           const Text('Как сделать фото', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
           const SizedBox(height: 6),
           const Text(
@@ -356,7 +354,6 @@ class _PalmScreenState extends State<PalmScreen> {
               ],
             ),
           ),
-          const Text('💎 В тестовой сборке открыто.', style: TextStyle(color: AW.soft, fontSize: 12.5)),
         ],
       ),
     ),

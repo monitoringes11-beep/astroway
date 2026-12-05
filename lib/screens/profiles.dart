@@ -7,6 +7,7 @@ import '../main.dart';
 import '../theme.dart';
 import 'notifications.dart';
 import 'onboarding.dart';
+import 'privacy.dart';
 
 /// Вход: выбор профиля на этом телефоне. У каждого свой прогноз и своя память волшебницы.
 class ProfilesScreen extends StatelessWidget {
@@ -172,6 +173,8 @@ class ProfileMenu extends StatelessWidget {
             if (context.mounted) _toast(context, 'Код входа убран');
           case 'notify':
             await Navigator.of(context).push(MaterialPageRoute(builder: (_) => NotificationsScreen(app: app)));
+          case 'privacy':
+            await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PrivacyScreen()));
           case 'logout':
             await app.logout();
         }
@@ -181,6 +184,7 @@ class ProfileMenu extends StatelessWidget {
         PopupMenuItem(value: 'pin', child: Text(e?.pinHash == null ? 'Поставить код входа' : 'Сменить код входа')),
         if (e?.pinHash != null) const PopupMenuItem(value: 'nopin', child: Text('Убрать код входа')),
         const PopupMenuItem(value: 'notify', child: Text('Уведомления')),
+        const PopupMenuItem(value: 'privacy', child: Text('Конфиденциальность')),
         const PopupMenuItem(value: 'logout', child: Text('Выйти и сменить профиль')),
       ],
     );

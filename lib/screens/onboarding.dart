@@ -4,6 +4,7 @@ import '../logic/profile.dart';
 import '../logic/zodiac.dart';
 import '../main.dart';
 import '../theme.dart';
+import 'privacy.dart';
 
 /// Регистрация: имя, пол (необязательно), дата рождения, время рождения, согласие 152-ФЗ.
 class OnboardingScreen extends StatefulWidget {
@@ -148,7 +149,15 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 style: TextStyle(fontSize: 13.5),
               ),
             ),
-            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () =>
+                    Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PrivacyScreen())),
+                child: const Text('Политика конфиденциальности'),
+              ),
+            ),
+            const SizedBox(height: 4),
             FilledButton(onPressed: _valid ? _save : null, child: const Text('Сохранить')),
           ],
         ),

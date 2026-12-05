@@ -9,6 +9,8 @@ import 'package:astroway/logic/memory.dart';
 import 'package:astroway/logic/profile.dart';
 import 'package:astroway/logic/svg_path.dart';
 import 'package:astroway/main.dart';
+import 'package:astroway/screens/privacy.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -98,6 +100,14 @@ void main() {
         reason: 'день $day',
       );
     }
+  });
+
+  testWidgets('политика конфиденциальности открывается со всеми разделами', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: PrivacyScreen()));
+    expect(find.text('Политика конфиденциальности AstroWay'), findsOneWidget);
+    expect(find.text(privacySections.first[0]), findsOneWidget);
+    await tester.scrollUntilVisible(find.text(privacySections.last[0]), 300, scrollable: find.byType(Scrollable));
+    expect(tester.takeException(), isNull);
   });
 
   test('SVG-путь: число после Z не зацикливает разбор', () {

@@ -8,7 +8,7 @@ import '../theme.dart';
 
 enum NumTab { life, name, day, year, comp }
 
-/// Нумерология: моё число, число имени, число дня, личный год, совместимость (💎).
+/// Нумерология: моё число, число имени, число дня, личный год, совместимость.
 class NumerologyScreen extends StatefulWidget {
   final AppState app;
   const NumerologyScreen({super.key, required this.app});
@@ -75,7 +75,7 @@ class _NumerologyScreenState extends State<NumerologyScreen> {
         title = '${c.a} + ${c.b}';
         head = c.level;
         text = c.text;
-        when = 'Сравниваются числа жизненного пути. 💎 В магазине будет по подписке, в тестовой сборке открыто.';
+        when = 'Сравниваются числа жизненного пути.';
     }
     if (_tab != NumTab.comp) {
       text = sphereText(r.n, _sphere, text, easy: easy);
@@ -98,7 +98,7 @@ class _NumerologyScreenState extends State<NumerologyScreen> {
                 (NumTab.name, 'Число имени'),
                 (NumTab.day, 'Число дня'),
                 (NumTab.year, 'Личный год'),
-                (NumTab.comp, '💎 Совместимость'),
+                (NumTab.comp, 'Совместимость'),
               ])
                 ChoiceChip(
                   label: Text(label),

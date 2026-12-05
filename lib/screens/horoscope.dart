@@ -8,7 +8,7 @@ import '../theme.dart';
 
 enum HoroTab { today, week, east, comp }
 
-/// Гороскоп: на сегодня, на неделю, восточный, совместимость (💎).
+/// Гороскоп: на сегодня, на неделю, восточный, совместимость.
 class HoroscopeScreen extends StatefulWidget {
   final AppState app;
   const HoroscopeScreen({super.key, required this.app});
@@ -52,7 +52,7 @@ class _HoroscopeScreenState extends State<HoroscopeScreen> {
                 (HoroTab.today, 'На сегодня'),
                 (HoroTab.week, 'На неделю'),
                 (HoroTab.east, 'Восточный'),
-                (HoroTab.comp, '💎 Совместимость'),
+                (HoroTab.comp, 'Совместимость'),
               ])
                 ChoiceChip(
                   label: Text(label),
@@ -233,11 +233,6 @@ class _HoroscopeScreenState extends State<HoroscopeScreen> {
           _advice(c.level),
           const SizedBox(height: 10),
           Text(c.text, style: const TextStyle(height: 1.4)),
-          const SizedBox(height: 10),
-          const Text(
-            '💎 Подробная совместимость входит в подписку. В тестовой сборке открыто.',
-            style: TextStyle(color: AW.soft, fontSize: 12.5),
-          ),
         ],
       ),
     );

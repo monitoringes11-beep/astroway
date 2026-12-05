@@ -47,15 +47,27 @@ jobs:
           fi
 
       # В APK попадает только адрес сервера отзывов (не секрет). Ключ бота живёт на сервере.
-      - run: flutter build apk --release --dart-define=FEEDBACK_URL=${{ vars.FEEDBACK_URL }}
+      # Номер сборки растёт с каждым запуском: Google Play не принимает повторный versionCode.
+      - run: flutter build apk --release --build-number=${{ github.run_number }} --dart-define=FEEDBACK_URL=${{ vars.FEEDBACK_URL }}
 
-      - name: Переименовать файл
-        run: cp build/app/outputs/flutter-apk/app-release.apk AstroWay-test.apk
+      # AAB — формат для загрузки в Google Play. Подписан ключом из секретов (без них Play его не примет).
+      - run: flutter build appbundle --release --build-number=${{ github.run_number }} --dart-define=FEEDBACK_URL=${{ vars.FEEDBACK_URL }}
+
+      - name: Переименовать файлы
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk AstroWay-test.apk
+          cp build/app/outputs/bundle/release/app-release.aab AstroWay-${{ github.run_number }}.aab
 
       - uses: actions/upload-artifact@v4
         with:
           name: AstroWay-test
           path: AstroWay-test.apk
+
+      # Для Google Play: скачать во вкладке Actions → эта сборка → Artifacts → AstroWay-play.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AstroWay-play
+          path: AstroWay-${{ github.run_number }}.aab
 
       - name: Обновить тестовую сборку в Releases
         env:

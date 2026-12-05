@@ -15,6 +15,10 @@
 - Отзывы уходят на сервер `server/feedback_proxy.js`, он пересылает их в Telegram. Ключ бота хранится только на сервере (`TG_TOKEN`, `TG_CHAT`), в приложение не попадает. Адрес сервера задаётся в GitHub: Settings → Secrets and variables → Actions → **Variables** → `FEEDBACK_URL` (например `https://ваш-домен/feedback`).
 - Подпись релиза: секреты `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`. Без них собирается тестовая сборка с отладочной подписью, её нельзя загружать в магазины.
 
+## Google Play
+- Файл для загрузки (AAB): вкладка **Actions → последняя сборка → Artifacts → AstroWay-play**. Номер сборки (versionCode) = номер запуска Actions.
+- Политика конфиденциальности: экран в приложении (`lib/screens/privacy.dart`) и текст для сайта (`docs/privacy-policy.md`). Перед публикацией заполнить оператора и почту в обоих местах.
+
 ## Тестовая сборка
 Каждый push в `main` собирает APK: вкладка **Releases → Тестовая сборка AstroWay → AstroWay-test.apk**.
 

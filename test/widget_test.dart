@@ -170,7 +170,7 @@ void main() {
     await app.store.saveProfile(anna);
     await tester.pumpWidget(MaterialApp(home: HoroscopeScreen(app: app)));
     expect(find.textContaining('Скорпион'), findsWidgets);
-    for (final tab in ['На неделю', 'Восточный', '💎 Совместимость', 'На сегодня']) {
+    for (final tab in ['На неделю', 'Восточный', 'Совместимость', 'На сегодня']) {
       await tester.tap(find.text(tab));
       await tester.pumpAndSettle();
     }
@@ -201,7 +201,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: NumerologyScreen(app: app)));
     await tester.pumpAndSettle();
     expect(find.text('8'), findsOneWidget);
-    for (final tab in ['Число имени', 'Число дня', 'Личный год', '💎 Совместимость', 'Моё число']) {
+    for (final tab in ['Число имени', 'Число дня', 'Личный год', 'Совместимость', 'Моё число']) {
       await tester.tap(find.text(tab));
       await tester.pumpAndSettle();
     }
@@ -303,7 +303,7 @@ void main() {
     await tester.tap(find.text('Короче ладони'));
     await tester.pumpAndSettle();
     expect(find.text('Земная рука'), findsOneWidget);
-    await tester.tap(find.text('💎 По фото'));
+    await tester.tap(find.text('По фото'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
