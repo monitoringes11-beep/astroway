@@ -51,7 +51,7 @@ class _PalmScreenState extends State<PalmScreen> {
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Нет доступа к камере или галерее. Разреши его в настройках телефона.')),
+          const SnackBar(content: Text('Нет доступа к камере или галерее. Разрешите его в настройках телефона.')),
         );
       }
       return;
