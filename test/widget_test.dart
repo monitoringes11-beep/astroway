@@ -127,7 +127,49 @@ void main() {
     expect(names('чёрный кот который сидел'), ['Кошка']);
     expect(names('левый берег'), isEmpty);
     expect(names('ничего похожего'), isEmpty);
-    expect(DreamBase.symbols.length, greaterThan(150));
+    expect(DreamBase.symbols.length, greaterThan(550));
+  });
+
+  test('сонник понимает формы слов и не путает похожие', () {
+    names(String t) => findSymbols(t).map((s) => s.name).toList();
+    // уменьшительные и падежи
+    expect(names('маленькая собачка'), ['Собака']);
+    expect(names('котёнок спал'), contains('Кошка'));
+    expect(names('собирала грибы, копала картошку'), containsAll(['Грибы', 'Копать', 'Картофель']));
+    // приставки у глаголов
+    expect(names('полетела над домом'), containsAll(['Полёт', 'Дом']));
+    expect(names('убежала от медведя'), containsAll(['Побег', 'Медведь']));
+    expect(names('сбежала по лестнице'), containsAll(['Побег', 'Лестница']));
+    // фразы
+    expect(names('отмечали день рождения'), ['День рождения']);
+    // ложные совпадения, которые были раньше
+    expect(names('брать и браться'), isEmpty);
+    expect(names('материальный вопрос'), isEmpty);
+    expect(names('страшный дракон'), isEmpty);
+    expect(names('открыла окончательное решение'), isEmpty);
+    expect(names('подождите, всё удачно и спокойно'), isEmpty);
+    expect(names('выпила чай'), ['Чай']);
+    expect(names('мыла пол'), isEmpty);
+    // один и тот же сон — один и тот же ответ
+    const dream = 'Видела покойную маму, она звала меня домой, а на кухне кипел чайник';
+    expect(names(dream), names(dream));
+    expect(names(dream), ['Покойник', 'Мама', 'Дом', 'Кухня', 'Чайник']);
+  });
+
+  test('база сонника: источники, обращение на «вы», без восклицаний', () {
+    final own = DreamBase.symbols.where((s) => s.own).toList();
+    expect(own, isNotEmpty);
+    expect(own.first.label, 'Толкование AstroWay');
+    expect(DreamBase.symbols.firstWhere((s) => s.name == 'Лошадь').label, 'Классический сонник · Миллер, 1901');
+    final names = DreamBase.symbols.map((s) => s.name).toList();
+    expect(names.toSet().length, names.length);
+    final ty = RegExp(r'(^|[^а-яё])(ты|тебя|тебе|твой|твоя|твои|твоей)([^а-яё]|$)', caseSensitive: false);
+    for (final s in DreamBase.symbols) {
+      final text = '${s.classic} ${s.folk ?? ''}';
+      expect(ty.hasMatch(text), isFalse, reason: s.name);
+      expect(text.contains('!'), isFalse, reason: s.name);
+      expect(s.keys, isNotEmpty, reason: s.name);
+    }
   });
 
   test('волшебница помнит ответ', () async {

@@ -193,7 +193,7 @@ class _DreamScreenState extends State<DreamScreen> {
                   for (final s in r.symbols) ...[
                     Text(s.name, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w500)),
                     const SizedBox(height: 4),
-                    Label('Классический сонник · ${s.source}'),
+                    Label(s.label),
                     Text(s.classic, style: const TextStyle(height: 1.4)),
                     if (s.folk != null) ...[
                       const SizedBox(height: 8),
