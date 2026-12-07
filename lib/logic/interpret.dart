@@ -10,20 +10,29 @@ class DreamReading {
   final String personal;
   final String? memoryLine;
   final String witchQuestion;
-  const DreamReading(this.text, this.symbols, this.personal, this.memoryLine, this.witchQuestion);
+  const DreamReading(
+    this.text,
+    this.symbols,
+    this.personal,
+    this.memoryLine,
+    this.witchQuestion,
+  );
 
   List<String> get symbolNames => symbols.map((s) => s.name).toList();
 }
 
-const signoff = 'Толкование — подсказка, а не приговор. Сравните сон со своей жизнью.';
+const signoff =
+    'Толкование — подсказка, а не приговор. Сравните сон со своей жизнью.';
 const sourcesNote =
     'Источники: классические сонники (Миллер 1901 и старые русские сонники) и народные приметы, '
     'пересказанные нашими словами. Если символа нет в базе, волшебница честно скажет об этом.';
 
 String _phaseText(MoonPhase p) => switch (p) {
   MoonPhase.newMoon => 'сны в новолуние говорят о начале: то, что приснилось, связано с новым этапом.',
-  MoonPhase.young => 'на растущей Луне сны показывают, что набирает силу в вашей жизни.',
-  MoonPhase.full => 'в полнолуние сны самые яркие: отнеситесь к этому сну внимательно.',
+  MoonPhase.young =>
+    'на растущей Луне сны показывают, что набирает силу в вашей жизни.',
+  MoonPhase.full =>
+    'в полнолуние сны самые яркие: отнеситесь к этому сну внимательно.',
   MoonPhase.old => 'на убывающей Луне сны подсказывают, что пора отпустить.',
 };
 
@@ -45,7 +54,12 @@ String _dateRu(DateTime d) {
   return '${d.day} ${m[d.month - 1]}';
 }
 
-DreamReading interpretDream(String text, Profile p, DateTime now, WitchMemory memory) {
+DreamReading interpretDream(
+  String text,
+  Profile p,
+  DateTime now,
+  WitchMemory memory,
+) {
   final found = findSymbols(text);
   final names = found.map((s) => s.name).toList();
   final sign = signOf(p.birthday);
@@ -54,12 +68,6 @@ DreamReading interpretDream(String text, Profile p, DateTime now, WitchMemory me
       '${p.name}, ${_phaseText(moon.phase)} Для знака ${sign.name} этот сон советует '
       'довериться интуиции и не спешить с решениями ближайшие три дня.';
 
-  // если пол не указан, пишем обе формы: «связал(а)»
-  final ending = switch (p.gender) {
-    Gender.female => 'а',
-    Gender.male => '',
-    Gender.unspecified => '(а)',
-  };
   String? memoryLine;
   final prev = memory.recallFor(names);
   if (prev != null) {
@@ -74,6 +82,7 @@ DreamReading interpretDream(String text, Profile p, DateTime now, WitchMemory me
           'Посмотрите, нет ли связи с сегодняшним сном.';
     }
   }
-  final q = 'С чем образ «${names.isEmpty ? 'из этого сна' : names.first}» связан у вас сейчас?';
+  final q =
+      'С чем образ «${names.isEmpty ? 'из этого сна' : names.first}» связан у вас сейчас?';
   return DreamReading(text, found, personal, memoryLine, q);
 }
