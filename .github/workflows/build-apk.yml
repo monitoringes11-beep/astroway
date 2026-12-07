@@ -85,7 +85,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release delete test-build --yes --cleanup-tag || true
-          gh release create test-build AstroWay-test.apk \
+          gh release create test-build AstroWay-test.apk AstroWay-${{ github.run_number }}.aab \
             --prerelease \
             --title "Тестовая сборка AstroWay" \
-            --notes "Сборка для проверки на телефоне. Коммит: ${GITHUB_SHA::7}. Скачай AstroWay-test.apk и установи (разреши установку из неизвестных источников)."
+            --notes "Сборка для проверки на телефоне. Коммит: ${GITHUB_SHA::7}. Скачай AstroWay-test.apk и установи (разреши установку из неизвестных источников). Файл .aab — для загрузки в Google Play."
