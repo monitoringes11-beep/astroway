@@ -55,7 +55,10 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(const Duration(seconds: 30), (_) => setState(() => _now = DateTime.now()));
+    _timer = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) => setState(() => _now = DateTime.now()),
+    );
   }
 
   @override
@@ -75,7 +78,12 @@ class _HomeScreenState extends State<HomeScreen> {
     final easy = app.easy;
     final energy = sunEnergyFor(_now);
     final mem = app.memory.all();
-    final f = forecastFor(p, _now, easy: easy, recall: mem.isEmpty ? null : mem.last);
+    final f = forecastFor(
+      p,
+      _now,
+      easy: easy,
+      recall: mem.isEmpty ? null : mem.last,
+    );
     final img = 'assets/images/witch-${scene.name}.jpg';
 
     return Scaffold(
@@ -84,7 +92,16 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           AnimatedSwitcher(
             duration: const Duration(seconds: 2),
-            child: Image.asset(img, key: ValueKey(img), fit: BoxFit.cover, alignment: Alignment.topCenter),
+            // AnimatedSwitcher кладёт ребёнка в Stack со свободными размерами: без SizedBox.expand
+            // картинка рисовалась своим размером (410×549) по центру, с тёмными полосами вокруг.
+            child: SizedBox.expand(
+              key: ValueKey(img),
+              child: Image.asset(
+                img,
+                fit: BoxFit.cover,
+                alignment: Alignment.topCenter,
+              ),
+            ),
           ),
           DecoratedBox(
             decoration: BoxDecoration(
@@ -92,7 +109,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: [
-                  Colors.black.withValues(alpha: scene == Scene.night ? 0.25 : 0.05),
+                  Colors.black.withValues(
+                    alpha: scene == Scene.night ? 0.25 : 0.05,
+                  ),
                   AW.navy.withValues(alpha: 0.55),
                   AW.navy.withValues(alpha: 0.96),
                 ],
@@ -108,12 +127,19 @@ class _HomeScreenState extends State<HomeScreen> {
                   children: [
                     const Text(
                       'AstroWay',
-                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.w500, color: AW.gold),
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w500,
+                        color: AW.gold,
+                      ),
                     ),
                     const Spacer(),
                     Text(
                       '${_now.hour.toString().padLeft(2, '0')}:${_now.minute.toString().padLeft(2, '0')}',
-                      style: const TextStyle(fontSize: 16, fontFeatures: [FontFeature.tabularFigures()]),
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
                     ),
                     ProfileMenu(app: app),
                   ],
@@ -121,7 +147,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 const SizedBox(height: 160),
                 Text(
                   '${weekdayNames[_now.weekday - 1]}, ${shareDate(_now)}',
-                  style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w500, height: 1.15),
+                  style: const TextStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.w500,
+                    height: 1.15,
+                  ),
                 ),
                 const SizedBox(height: 4),
                 Text(
@@ -142,13 +172,25 @@ class _HomeScreenState extends State<HomeScreen> {
                           children: [
                             const Label('Луна сегодня'),
                             const SizedBox(height: 4),
-                            Text(moon.name, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w500)),
+                            Text(
+                              moon.name,
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
                             Text(
                               '${moon.lunarDay}-й лунный день · освещена на ${moon.percent}\u00A0%',
-                              style: const TextStyle(color: AW.soft, fontSize: 13),
+                              style: const TextStyle(
+                                color: AW.soft,
+                                fontSize: 13,
+                              ),
                             ),
                             const SizedBox(height: 4),
-                            Text(moon.tip, style: const TextStyle(fontSize: 14)),
+                            Text(
+                              moon.tip,
+                              style: const TextStyle(fontSize: 14),
+                            ),
                           ],
                         ),
                       ),
@@ -157,7 +199,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 const SizedBox(height: 12),
                 _SunMoon(
-                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => SunMoonScreen(app: app))),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => SunMoonScreen(app: app)),
+                  ),
                   sunLvl: sunLevel(energy),
                   sunTx: sunText(energy, easy: easy),
                   moonLvl: moonLevel(moon.phase),
@@ -176,7 +220,8 @@ class _HomeScreenState extends State<HomeScreen> {
                           TextButton(
                             onPressed: () => Navigator.of(context).push(
                               MaterialPageRoute(
-                                builder: (_) => OnboardingScreen(app: app, initial: p),
+                                builder: (_) =>
+                                    OnboardingScreen(app: app, initial: p),
                               ),
                             ),
                             child: const Text('Изменить'),
@@ -185,17 +230,30 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                       Text(
                         f.theme,
-                        style: const TextStyle(color: AW.gold, fontSize: 15, fontWeight: FontWeight.w500),
+                        style: const TextStyle(
+                          color: AW.gold,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
                       _Section('Что принесёт день', [
                         IconLine(Icons.favorite_border, f.love),
                         IconLine(Icons.work_outline, f.work),
                         IconLine(Icons.light_mode_outlined, f.mood),
                       ]),
-                      _Section('Лучшее время', [IconLine(Icons.schedule, f.timing)]),
-                      _Section('Чего сторониться', [for (final e in f.avoid) IconLine(Icons.remove, e)]),
-                      _Section('К чему готовиться', [for (final e in f.prepare) IconLine(Icons.check, e)]),
-                      if (f.memory != null) _Section('Волшебница помнит', [IconLine(Icons.auto_stories_outlined, f.memory!)]),
+                      _Section('Лучшее время', [
+                        IconLine(Icons.schedule, f.timing),
+                      ]),
+                      _Section('Чего сторониться', [
+                        for (final e in f.avoid) IconLine(Icons.remove, e),
+                      ]),
+                      _Section('К чему готовиться', [
+                        for (final e in f.prepare) IconLine(Icons.check, e),
+                      ]),
+                      if (f.memory != null)
+                        _Section('Волшебница помнит', [
+                          IconLine(Icons.auto_stories_outlined, f.memory!),
+                        ]),
                       if (p.birthSlot == slotUnknown)
                         const Padding(
                           padding: EdgeInsets.only(top: 8),
@@ -220,32 +278,56 @@ class _HomeScreenState extends State<HomeScreen> {
                     _Tile(
                       Icons.bedtime_outlined,
                       'Сонник',
-                      () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => DreamScreen(app: app))),
+                      () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => DreamScreen(app: app),
+                        ),
+                      ),
                     ),
                     _Tile(
                       Icons.wb_sunny_outlined,
                       'Гороскоп',
-                      () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => HoroscopeScreen(app: app))),
+                      () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => HoroscopeScreen(app: app),
+                        ),
+                      ),
                     ),
                     _Tile(
                       Icons.style_outlined,
                       'Расклады',
-                      () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => TarotScreen(app: app))),
+                      () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => TarotScreen(app: app),
+                        ),
+                      ),
                     ),
                     _Tile(
                       Icons.explore_outlined,
                       'Знаки судьбы',
-                      () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => OmensScreen(app: app))),
+                      () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => OmensScreen(app: app),
+                        ),
+                      ),
                     ),
                     _Tile(
                       Icons.brightness_4_outlined,
                       'Луна и Солнце',
-                      () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => SunMoonScreen(app: app))),
+                      () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => SunMoonScreen(app: app),
+                        ),
+                      ),
                     ),
                     _Tile(
                       Icons.numbers,
                       'Нумерология',
-                      () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => NumerologyScreen(app: app))),
+                      () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => NumerologyScreen(app: app),
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -253,14 +335,18 @@ class _HomeScreenState extends State<HomeScreen> {
                 _Tile(
                   Icons.back_hand_outlined,
                   'Тайны ладони',
-                  () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => PalmScreen(app: app))),
+                  () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => PalmScreen(app: app)),
+                  ),
                   wide: true,
                 ),
                 const SizedBox(height: 12),
                 _Tile(
                   Icons.chat_bubble_outline,
                   'Обратная связь',
-                  () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => FeedbackScreen(app: app))),
+                  () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => FeedbackScreen(app: app)),
+                  ),
                   wide: true,
                 ),
                 const SizedBox(height: 16),
@@ -324,7 +410,10 @@ class _SunMoon extends StatelessWidget {
   Widget _half(String label, IconData icon, String lvl, String tx) => Expanded(
     child: Container(
       padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(color: AW.navy.withValues(alpha: 0.7), borderRadius: BorderRadius.circular(8)),
+      decoration: BoxDecoration(
+        color: AW.navy.withValues(alpha: 0.7),
+        borderRadius: BorderRadius.circular(8),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -350,31 +439,44 @@ class _SunMoon extends StatelessWidget {
       onTap: onTap,
       padding: const EdgeInsets.all(8),
       child: Column(
-          children: [
-            IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _half('Энергия Солнца', Icons.wb_sunny_outlined, sunLvl, sunTx),
-                  const SizedBox(width: 8),
-                  _half('Настроение Луны', Icons.bedtime_outlined, moonLvl, moonTx),
-                ],
-              ),
+        children: [
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _half('Энергия Солнца', Icons.wb_sunny_outlined, sunLvl, sunTx),
+                const SizedBox(width: 8),
+                _half(
+                  'Настроение Луны',
+                  Icons.bedtime_outlined,
+                  moonLvl,
+                  moonTx,
+                ),
+              ],
             ),
-            const SizedBox(height: 8),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(color: AW.navy.withValues(alpha: 0.7), borderRadius: BorderRadius.circular(8)),
-              child: Row(
-                children: [
-                  Expanded(child: Text('Баланс дня: $balance', style: const TextStyle(fontSize: 14, height: 1.4))),
-                  const SizedBox(width: 8),
-                  const Icon(Icons.chevron_right, size: 18, color: AW.muted),
-                ],
-              ),
+          ),
+          const SizedBox(height: 8),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AW.navy.withValues(alpha: 0.7),
+              borderRadius: BorderRadius.circular(8),
             ),
-          ],
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Баланс дня: $balance',
+                    style: const TextStyle(fontSize: 14, height: 1.4),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                const Icon(Icons.chevron_right, size: 18, color: AW.muted),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -391,7 +493,8 @@ class _Section extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Label(title),
-        for (final l in lines) Padding(padding: const EdgeInsets.only(top: 8), child: l),
+        for (final l in lines)
+          Padding(padding: const EdgeInsets.only(top: 8), child: l),
       ],
     ),
   );
@@ -416,7 +519,10 @@ class _Tile extends StatelessWidget {
       padding: const EdgeInsets.all(12),
       child: wide
           ? Row(children: [iconW, const SizedBox(width: 12), titleW])
-          : Column(mainAxisAlignment: MainAxisAlignment.center, children: [iconW, const SizedBox(height: 8), titleW]),
+          : Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [iconW, const SizedBox(height: 8), titleW],
+            ),
     );
   }
 }
