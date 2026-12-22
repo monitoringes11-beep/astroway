@@ -67,7 +67,7 @@ details.op summary button{font-size:12px;padding:4px 10px;font-weight:400}
 <body>
 <div class="wrap">
   <header>
-    <h1>🎧 Разбор звонков <small class="muted" style="font-weight:400">v61</small></h1>
+    <h1>🎧 Разбор звонков <small class="muted" style="font-weight:400">v62</small></h1>
     <span style="display:flex;gap:8px"><button class="primary" id="btnFolder" title="Где хранится архив на компьютере">📂 Папка архива</button><button class="primary" id="btnArchive" title="Все прошлые разборы по дням">🗂 Архив</button><button id="btnSettings">⚙️ Настройки</button></span>
   </header>
 
@@ -502,11 +502,60 @@ async function splitAudio(file, force){
   for(let i=0;i<mono.length;i+=step) parts.push({blob:wav(mono.subarray(i,i+step),rate), name:'part'+parts.length+'.wav', offset:i/rate});
   return parts;
 }
+// ---- запасное чтение WAV, которое Chrome не умеет: G.711 μ-law/A-law, IMA ADPCM, PCM 8/24/32 бит ----
+function wavChunks(buf){
+  const v = new DataView(buf); if(buf.byteLength < 12 || v.getUint32(0,false) !== 0x52494646 || v.getUint32(8,false) !== 0x57415645) return null;
+  let p = 12, fmt = null, data = null;
+  while(p + 8 <= buf.byteLength){ const id = v.getUint32(p,false), sz = v.getUint32(p+4,true), b = p+8;
+    if(id === 0x666d7420) fmt = {tag:v.getUint16(b,true), ch:v.getUint16(b+2,true), rate:v.getUint32(b+4,true), align:v.getUint16(b+12,true), bits:v.getUint16(b+14,true), ext: sz>=24 ? v.getUint16(b+24,true) : 0};
+    if(id === 0x64617461){ data = {off:b, len:Math.min(sz, buf.byteLength-b)}; }
+    p = b + sz + (sz & 1); }
+  if(fmt && fmt.tag === 0xFFFE && fmt.ext) fmt.tag = fmt.ext;
+  return fmt && data ? {fmt, data, v} : null;
+}
+function wavFmtName(buf){ const w = wavChunks(buf); if(!w) return ''; return ({1:'PCM',3:'float',6:'A-law',7:'μ-law',17:'IMA ADPCM',2:'MS ADPCM',49:'GSM 6.10',85:'MP3 в WAV'})[w.fmt.tag] || ('код формата ' + w.fmt.tag); }
+function wavFallback(buf){
+  const w = wavChunks(buf); if(!w) return null; const {fmt, data, v} = w, ch = Math.max(1, fmt.ch);
+  let mono;
+  const ulaw = b => { b = ~b & 255; const s = b & 128, e = (b >> 4) & 7, m = b & 15; let x = ((m << 3) + 132) << e; x -= 132; return (s ? -x : x) / 32768; };
+  const alaw = b => { b ^= 85; const s = b & 128, e = (b >> 4) & 7, m = b & 15; let x = e ? ((m << 4) + 264) << (e - 1) : (m << 4) + 8; return (s ? x : -x) / 32768; };
+  if(fmt.tag === 6 || fmt.tag === 7){
+    const f = fmt.tag === 7 ? ulaw : alaw, lut = new Float32Array(256); for(let i=0;i<256;i++) lut[i] = f(i);
+    const n = Math.floor(data.len / ch); mono = new Float32Array(n);
+    for(let i=0;i<n;i++){ let a = 0; for(let c=0;c<ch;c++) a += lut[v.getUint8(data.off + i*ch + c)]; mono[i] = a/ch; }
+  } else if(fmt.tag === 1 || fmt.tag === 3){
+    const by = fmt.bits/8, n = Math.floor(data.len / (by*ch)); mono = new Float32Array(n);
+    const rd = o => fmt.tag === 3 ? (fmt.bits === 64 ? v.getFloat64(o,true) : v.getFloat32(o,true)) : by === 1 ? (v.getUint8(o)-128)/128 : by === 2 ? v.getInt16(o,true)/32768 : by === 3 ? ((v.getUint8(o) | v.getUint8(o+1)<<8 | v.getInt8(o+2)<<16))/8388608 : v.getInt32(o,true)/2147483648;
+    for(let i=0;i<n;i++){ let a = 0; for(let c=0;c<ch;c++) a += rd(data.off + (i*ch + c)*by); mono[i] = a/ch; }
+  } else if(fmt.tag === 17 && fmt.bits === 4){ // IMA ADPCM
+    const ST = [7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,73,80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,337,371,408,449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,1878,2066,2272,2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,6484,7132,7845,8630,9493,10442,11487,12635,13899,15289,16818,18500,20350,22385,24623,27086,29794,32767];
+    const IX = [-1,-1,-1,-1,2,4,6,8,-1,-1,-1,-1,2,4,6,8], out = [];
+    for(let blk = data.off; blk + 4*ch <= data.off + data.len; blk += fmt.align){
+      const end = Math.min(blk + fmt.align, data.off + data.len); const pr = [], ix = [];
+      for(let c=0;c<ch;c++){ pr[c] = v.getInt16(blk + 4*c, true); ix[c] = Math.min(88, v.getUint8(blk + 4*c + 2)); }
+      const chs = Array.from({length:ch}, (_, c) => [pr[c]]);
+      for(let p = blk + 4*ch; p + 4*ch <= end; p += 4*ch){
+        for(let c=0;c<ch;c++) for(let k=0;k<4;k++){ const byte = v.getUint8(p + 4*c + k);
+          for(const nib of [byte & 15, byte >> 4]){ const st = ST[ix[c]]; let d = st >> 3; if(nib & 4) d += st; if(nib & 2) d += st >> 1; if(nib & 1) d += st >> 2;
+            pr[c] = Math.max(-32768, Math.min(32767, pr[c] + (nib & 8 ? -d : d))); ix[c] = Math.max(0, Math.min(88, ix[c] + IX[nib])); chs[c].push(pr[c]); } } }
+      const n = chs[0].length; for(let i=0;i<n;i++){ let a = 0; for(let c=0;c<ch;c++) a += chs[c][i] || 0; out.push(a/ch/32768); }
+    }
+    mono = Float32Array.from(out);
+  } else return null;
+  if(!mono.length) return null;
+  // приводим к 16 кГц (линейная интерполяция)
+  const rate = fmt.rate, n2 = Math.floor(mono.length * 16000 / rate), res = new Float32Array(n2);
+  for(let i=0;i<n2;i++){ const x = i * rate / 16000, j = Math.floor(x), f = x - j; res[i] = (mono[j] || 0) * (1-f) + (mono[j+1] || 0) * f; }
+  return {sampleRate:16000, numberOfChannels:1, duration:n2/16000, getChannelData:() => res};
+}
 async function decode16k(file){
   const buf = await file.arrayBuffer();
   const rate = 16000; let ctx;
   try{ ctx = new (window.AudioContext||window.webkitAudioContext)({sampleRate:rate}); }catch(e){ ctx = new (window.AudioContext||window.webkitAudioContext)(); }
-  const decoded = await ctx.decodeAudioData(buf); ctx.close();
+  let decoded;
+  try{ decoded = await ctx.decodeAudioData(buf.slice(0)); ctx.close(); }
+  catch(e){ ctx.close(); decoded = wavFallback(buf); // телефонные WAV (μ-law, A-law, ADPCM): Chrome их не читает — читаем сами
+    if(!decoded) throw new Error('Браузер не может прочитать этот формат записи' + (wavFmtName(buf) ? ` (${wavFmtName(buf)})` : '') + '. Такие записи расшифровывает Groq (или Gemini, если есть ключ), когда не исчерпан лимит.'); }
   let mono;
   if(decoded.sampleRate === rate){ // сразу 16 кГц: просто сводим каналы в моно, без лишней памяти
     mono = decoded.getChannelData(0);
