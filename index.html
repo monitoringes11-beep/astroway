@@ -67,7 +67,7 @@ details.op summary button{font-size:12px;padding:4px 10px;font-weight:400}
 <body>
 <div class="wrap">
   <header>
-    <h1>🎧 Разбор звонков <small class="muted" style="font-weight:400">v62</small></h1>
+    <h1>🎧 Разбор звонков <small class="muted" style="font-weight:400">v63</small></h1>
     <span style="display:flex;gap:8px"><button class="primary" id="btnFolder" title="Где хранится архив на компьютере">📂 Папка архива</button><button class="primary" id="btnArchive" title="Все прошлые разборы по дням">🗂 Архив</button><button id="btnSettings">⚙️ Настройки</button></span>
   </header>
 
@@ -120,7 +120,7 @@ details.op summary button{font-size:12px;padding:4px 10px;font-weight:400}
       <div><label>Язык звонка</label>
         <select id="lang"><option value="">Определить автоматически</option><option value="es">Испанский</option><option value="ru">Русский</option><option value="en">Английский</option></select></div>
       <div><label>Расшифровка звука</label>
-        <select id="asr"><option value="auto">Авто: короткие — Groq, длинные — в браузере</option><option value="local">В браузере, точная (без лимитов)</option><option value="localfast">В браузере, быстрая (модель меньше)</option><option value="groq">Только Groq</option></select>
+        <select id="asr"><option value="auto">Авто: Gemini (если есть ключ), иначе Groq; запасной — браузер</option><option value="gemini">Только Gemini (нужен ключ)</option><option value="local">В браузере, точная (без лимитов)</option><option value="localfast">В браузере, быстрая (модель меньше)</option><option value="groq">Только Groq</option></select>
         <div class="muted" id="asrInfo" style="font-size:12px;margin-top:3px"></div></div>
       <div><label>Линия / группа</label>
         <select id="line"><option value="ol">Общая линия (ОЛ, первая)</option><option value="base">Вторая линия — «База»</option><option value="fiz">Вторая линия — «Физика»</option><option value="in">Входящая линия</option></select></div>
@@ -458,6 +458,7 @@ const TPM = {'openai/gpt-oss-120b':8000,'openai/gpt-oss-20b':8000,'llama-3.3-70b
 async function chatJSON(system, user, opt){
   opt = opt || {};
   if(opt.gemini) return geminiJSON(system, user, opt.max);
+  if(hasGemini() && !opt.noGemini){ try{ return await geminiJSON(system, user, opt.max); }catch(e){ if(/Ключ Gemini/.test(e.message)) throw e; status('Gemini сейчас недоступен — продолжаю через Groq…'); } }
   let q = await modelQueue(); let lastErr;
   if(opt.small) q = [...q.filter(m => SMALL.test(m)), ...q.filter(m => !SMALL.test(m))];
   { // бесплатный лимит токенов в минуту у моделей разный: слишком большой запрос сразу отдаём модели, в которую он влезет
@@ -763,7 +764,9 @@ async function transcribeLocal(file, fast){
 }
 function asrInfo(){
   const el = $('asrInfo'); if(!el) return; const v = $('asr').value;
-  el.textContent = v === 'groq' ? 'Быстро, но с бесплатными лимитами Groq; длинные звонки могут не пройти.'
+  el.textContent = v === 'gemini' ? 'Gemini расшифровывает и сразу делит на оператора и клиента. Бесплатно, около 300 записей в день.'
+    : v === 'auto' && hasGemini() ? 'Сначала Gemini (сразу с ролями); если он не справился — Groq, потом сам браузер.'
+    : v === 'groq' ? 'Быстро, но с бесплатными лимитами Groq; длинные звонки могут не пройти.'
     : v === 'auto' ? 'Звонки до 12 мин — Groq; длиннее, или если Groq не справился, — сам браузер (видеокарта).'
     : `Распознаёт сам компьютер, без лимитов. Первый раз скачивается модель ${LOCAL_MODELS[v==='localfast'?'fast':'accurate'].mb}${DIR?' — сохранится в папку архива.':' — подключите «📂 Папка архива», чтобы не качать её каждый день.'}`;
 }
@@ -779,17 +782,82 @@ async function fixTail(file, r, d){
     if(peak < 0.01) return r; // в конце записи тишина — значит, разговор там и закончился
     status('Похоже, конец записи не расшифровался — дорасшифровываю последние ' + fmt(d - le) + '…', 50);
     const tail = new File([wav(tailPcm, rate)], 'tail.wav', {type:'audio/wav'});
-    const t = r.localAsr ? await transcribeLocal(tail, false) : await transcribeGroq(tail);
+    const t = r.localAsr ? await transcribeLocal(tail, false) : r.byGemini ? await transcribeGemini(tail) : await transcribeGroq(tail);
     const off = from/rate;
-    t.segs.forEach(sg => { const st = sg.start + off, tx = (sg.text||'').trim(); if(tx && !HALLU.test(tx)) r.segs.push({start:st, end:(sg.end||sg.start)+off, text:tx}); });
+    t.segs.forEach(sg => { const st = sg.start + off, tx = (sg.text||'').trim(); if(tx && !HALLU.test(tx)) r.segs.push({start:st, end:(sg.end||sg.start)+off, text:tx, r:sg.r}); });
   }catch(e){}
   if(lastEnd() < d - 40) r.tailWarn = true;
   return r;
 }
 async function transcribe(file){ const d = await audioDuration(file).catch(() => 0); return fixTail(file, await transcribe0(file), d); }
+/* ---------- расшифровка через Gemini (бесплатный ключ): сразу с разделением на говорящих ---------- */
+const GEM_INLINE = 14*1024*1024, GEM_PART = 14*60; // до 14 МБ — файл целиком; длиннее 15 мин — частями (диаризация работает до 15 мин)
+const b64 = async blob => { const u = new Uint8Array(await blob.arrayBuffer()); let s = ''; for(let i=0;i<u.length;i+=0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i+0x8000)); return btoa(s); };
+const secOf = o => o == null ? null : typeof o === 'number' ? o : typeof o === 'string' ? parseFloat(o) : (+o.seconds||0) + (+o.nanos||0)/1e9;
+function audioMime(file){ const t = (file.type||'').toLowerCase(); if(/^audio\/|^video\//.test(t)) return t.replace('audio/x-wav','audio/wav').replace('audio/x-m4a','audio/m4a').replace('video/','audio/');
+  const ext = (file.name.split('.').pop()||'').toLowerCase(); return ({wav:'audio/wav', mp3:'audio/mp3', m4a:'audio/m4a', aac:'audio/aac', ogg:'audio/ogg', oga:'audio/ogg', opus:'audio/opus', flac:'audio/flac', webm:'audio/webm', mp4:'audio/m4a', aiff:'audio/aiff', aif:'audio/aiff'})[ext] || 'audio/wav'; }
+async function gemTranscribePart(blob, mime, diar){
+  const key = LS.get('gkey',''), lang = $('lang').value || 'es';
+  const pp = LS.get('products', null), vocab = ['Naturonica', 'Naturónica', ...(pp ? Object.keys(pp.items) : [])].slice(0, 200);
+  const body = {contents:[{role:'user', parts:[{inlineData:{mimeType:mime, data: await b64(blob)}}]}],
+    generationConfig:{audioTranscriptionConfig:{languageCodes:[lang==='es'?'es-ES':lang], diarization:diar, wordTimestamp:true, customVocabulary:vocab}}};
+  let last;
+  for(let attempt=0; attempt<4; attempt++){
+    const r = await fetch(`${GAPI}/models/gemini-transcribe-1:generateContent`, {method:'POST', headers:{'Content-Type':'application/json','x-goog-api-key':key}, body:JSON.stringify(body)});
+    const d = await r.json().catch(()=>({}));
+    if(r.ok){
+      const parts = ((((d.candidates||[])[0]||{}).content||{}).parts)||[], out = [];
+      parts.forEach(pt => { const at = pt.audioTranscription || pt.audio_transcription || {}; const text = (at.text || pt.text || '').trim(); if(!text) return;
+        const w = at.words || []; const st = w.length ? secOf(w[0].startOffset ?? w[0].start_offset) : null, en = w.length ? secOf(w[w.length-1].endOffset ?? w[w.length-1].end_offset) : null;
+        out.push({start: st, end: en, text, spk: at.speakerLabel || at.speaker_label || ''}); });
+      let t = 0; out.forEach(x => { if(x.start == null) x.start = t; if(x.end == null) x.end = x.start; t = x.end; });
+      return out;
+    }
+    const msg = (d.error && d.error.message) || ('Ошибка Gemini '+r.status); last = new Error(msg);
+    if(r.status===403 || (r.status===400 && /api key/i.test(msg))) throw new Error('Ключ Gemini не подошёл: '+msg.slice(0,120));
+    if(r.status===400 && /diariz/i.test(msg) && diar){ body.generationConfig.audioTranscriptionConfig.diarization = false; diar = false; continue; }
+    if(r.status===429){ const m = msg.match(/retry in ([\d.]+)s/i), wait = m ? +m[1] : 0;
+      if(/per ?day|PerDay|limit: 0/i.test(msg) || wait > 70) throw new Error('Дневной бесплатный лимит расшифровки Gemini исчерпан (обновится в 9:00 по Мадриду).');
+      status(`Бесплатный лимит Gemini в минуту: жду ${Math.ceil(wait||30)} сек…`); await new Promise(res=>setTimeout(res,(wait||30)*1000)); continue; }
+    if(r.status>=500){ await new Promise(res=>setTimeout(res,6000)); continue; }
+    break;
+  }
+  throw last;
+}
+// кто из говорящих оператор: он представляется, говорит про лабораторию/лечение/цену и обычно говорит больше
+const OP_WORDS = /naturo|laborator|mi nombre es|me llamo|le llamo|me comunico|me estoy (poniendo|comunicando)|tratamiento|seguimiento|descuento|euros|env[ií]o|curso|cajas|botes/gi;
+function pickOperator(segs){
+  const sc = {}; segs.forEach((x, i) => { const k = x.spk || '?'; sc[k] = (sc[k]||0) + x.text.length + ((x.text.match(OP_WORDS)||[]).length)*150 + (i < 4 && /buen[oa]s|hola/i.test(x.text) && /nombre|llamo|naturo/i.test(x.text) ? 500 : 0); });
+  return Object.keys(sc).sort((a,b) => sc[b]-sc[a])[0];
+}
+async function transcribeGemini(file){
+  const d = await audioDuration(file).catch(() => 0), mime = audioMime(file);
+  let pieces;
+  if(file.size <= GEM_INLINE && (!d || d <= 15*60)) pieces = [{blob:file, mime, off:0}];
+  else { status('Длинная запись: готовлю её частями для Gemini…', 4); const mono = await decode16k(file), rate = 16000, pcm8 = new Float32Array(Math.floor(mono.length/2));
+    for(let i=0;i<pcm8.length;i++) pcm8[i] = (mono[2*i] + (mono[2*i+1]||0))/2; // 8 кГц — как телефон, вдвое меньше
+    pieces = []; const step = GEM_PART*8000; for(let i=0;i<pcm8.length;i+=step) pieces.push({blob:wav(pcm8.subarray(i, i+step), 8000), mime:'audio/wav', off:i/8000}); }
+  const segs = []; let roles = true;
+  for(let i=0;i<pieces.length;i++){
+    status(`Расшифровываю через Gemini${pieces.length>1?` (часть ${i+1} из ${pieces.length})`:''}…`, 10 + 40*i/pieces.length);
+    const out = await gemTranscribePart(pieces[i].blob, pieces[i].mime, true);
+    const spks = new Set(out.map(x => x.spk).filter(Boolean)); if(spks.size < 2) roles = false;
+    const op = pickOperator(out);
+    out.forEach(x => segs.push({start:x.start + pieces[i].off, end:x.end + pieces[i].off, text:x.text, r: spks.size >= 2 ? (x.spk === op ? 'O' : 'C') : undefined}));
+  }
+  if(!segs.length) throw new Error('Gemini не нашёл речи в записи.');
+  return {segs, language: $('lang').value || 'es', byGemini:true, rolesReady: roles};
+}
+
 async function transcribe0(file){
   const mode = $('asr') ? $('asr').value : 'groq';
   if(mode === 'local' || mode === 'localfast') return transcribeLocal(file, mode === 'localfast');
+  if(mode === 'gemini' || (mode === 'auto' && hasGemini())){
+    try{ return await transcribeGemini(file); }
+    catch(e){ if(mode === 'gemini') throw e; status('Gemini не справился с расшифровкой (' + e.message.slice(0,90) + ') — пробую Groq…', 5); }
+    try{ return await transcribeGroq(file); }
+    catch(e){ if(/ключ|api key|invalid_api|401/i.test(e.message)) throw e; status('Groq тоже не справился — расшифровываю в браузере…', 5); return transcribeLocal(file, false); }
+  }
   if(mode === 'auto'){
     const d = await audioDuration(file);
     if(d > 12*60 || (!d && file.size > MAX_BYTES)) return transcribeLocal(file, false);
@@ -1085,7 +1153,10 @@ async function run(file, prefix, many){
     const t0 = Date.now();
     const tr = await transcribe(file), {segs, language} = tr;
     if(!segs.length) throw new Error('В записи не найдено речи.');
-    const turns = await assignRoles(segs);
+    let turns;
+    if(tr.rolesReady && segs.every(x => x.r)){ status('Роли определены при расшифровке ✓', 75); turns = []; // Gemini уже разделил оператора и клиента
+      segs.forEach(sg => { const last = turns[turns.length-1]; if(last && last.r === sg.r) last.t += ' ' + sg.text; else turns.push({r:sg.r, t:sg.text, start:sg.start}); }); }
+    else turns = await assignRoles(segs);
     let report = null;
     const lang = 'es'; // разбор каждого звонка — всегда сначала на испанском, русский по кнопке
     const line = $('line').value, result = $('crmres').value;
