@@ -67,7 +67,7 @@ details.op summary button{font-size:12px;padding:4px 10px;font-weight:400}
 <body>
 <div class="wrap">
   <header>
-    <h1>🎧 Разбор звонков <small class="muted" style="font-weight:400">v59</small></h1>
+    <h1>🎧 Разбор звонков <small class="muted" style="font-weight:400">v60</small></h1>
     <span style="display:flex;gap:8px"><button class="primary" id="btnFolder" title="Где хранится архив на компьютере">📂 Папка архива</button><button class="primary" id="btnArchive" title="Все прошлые разборы по дням">🗂 Архив</button><button id="btnSettings">⚙️ Настройки</button></span>
   </header>
 
@@ -540,7 +540,7 @@ function aiPrompt(c){ return plainAI(aiPrompt0(c)); }
 function aiPrompt0(c){
   const line = lineOf(c), L = LINES[line], turns = c.turns || [];
   const prods = (line==='base' || line==='fiz') ? detectProducts(turns) : [];
-  const dur = turns.length ? Math.max(1, Math.round(turns[turns.length-1].start/60)) : 0;
+  const dur = c.audioDur ? Math.max(1, Math.round(c.audioDur/60)) : turns.length ? Math.max(1, Math.round(turns[turns.length-1].start/60)) : 0;
   const res = c.result==='ok' ? 'Оператор поставил этому звонку статус ПОДТВЕРЖДЕНИЕ. Проверь, правильно ли это по правилам.' : c.result==='no' ? 'Оператор поставил этому звонку статус ОТКАЗ. Проверь, правильно ли это по правилам (не должен ли быть Дубль, Перезвон и т.п.) и не слил ли оператор заказ.' : '';
   const ctx = $('context').value ? `Оператор продаёт: ${$('context').value}.` : '';
   let n = 0; const step = () => ++n + '. ';
@@ -568,7 +568,7 @@ ${globalFor(rulesBlock())}${rulesBlock()}${priceBlock()}
 ${prods.length ? productBlock(prods) : ''}
 ${c.rolesFailed ? 'ВНИМАНИЕ: роли «Оператор/Клиент» в этой расшифровке автоматически НЕ определились (большие куски помечены одним говорящим). Раздели реплики оператора и клиента сам, по смыслу.\n' : ''}==== РАСШИФРОВКА ЗВОНКА: ${c.name || ''}${dur?`, примерно ${dur} мин`:''} ====
 ${dialogText(turns, {O:'Оператор', C:'Клиент'})}
-==== КОНЕЦ РАСШИФРОВКИ ====`;
+==== КОНЕЦ РАСШИФРОВКИ ====${c.tailWarn ? '\n(Последние секунды записи могли не расшифроваться — если разговор обрывается, учитывай это и не делай выводов о финале звонка.)' : ''}`;
 }
 async function copyText(t){
   try{ await navigator.clipboard.writeText(t); return true; }
@@ -707,7 +707,7 @@ async function transcribeLocal(file, fast){
     if(!loaded){ loaded = true; t0 = performance.now() - 1; }
     dev = r.device;
     r.segs.forEach(sg => { const t = unloop(sg.text.trim() + ' '); if(!t || HALLU.test(t)) return; const last = segs[segs.length-1];
-      if(last && last.text === t && sg.start - last.start < 30) return; segs.push({start:sg.start, text:t}); });
+      if(last && last.text === t && sg.start - last.start < 30) return; segs.push({start:sg.start, end:sg.end, text:t}); });
   }
   if(!segs.length) throw new Error('В записи не найдено речи (или она не распозналась). Проверьте файл.');
   return {segs, language: $('lang').value || 'es', localAsr: dev};
@@ -718,7 +718,27 @@ function asrInfo(){
     : v === 'auto' ? 'Звонки до 12 мин — Groq; длиннее, или если Groq не справился, — сам браузер (видеокарта).'
     : `Распознаёт сам компьютер, без лимитов. Первый раз скачивается модель ${LOCAL_MODELS[v==='localfast'?'fast':'accurate'].mb}${DIR?' — сохранится в папку архива.':' — подключите «📂 Папка архива», чтобы не качать её каждый день.'}`;
 }
-async function transcribe(file){
+// проверка конца: если последняя фраза заметно раньше конца записи — дорасшифровываем хвост отдельно
+async function fixTail(file, r, d){
+  if(!d || !r || !r.segs || !r.segs.length) return r;
+  const lastEnd = () => Math.max(...r.segs.map(x => x.end || x.start));
+  const le = lastEnd(); r.audioDur = d;
+  if(le >= d - 40) return r;
+  try{
+    const mono = await decode16k(file), rate = 16000, from = Math.max(0, Math.floor((le - 0.5)*rate)), tailPcm = mono.subarray(from);
+    let peak = 0; for(let k=0;k<tailPcm.length;k+=40){ const v = Math.abs(tailPcm[k]); if(v > peak) peak = v; }
+    if(peak < 0.01) return r; // в конце записи тишина — значит, разговор там и закончился
+    status('Похоже, конец записи не расшифровался — дорасшифровываю последние ' + fmt(d - le) + '…', 50);
+    const tail = new File([wav(tailPcm, rate)], 'tail.wav', {type:'audio/wav'});
+    const t = r.localAsr ? await transcribeLocal(tail, false) : await transcribeGroq(tail);
+    const off = from/rate;
+    t.segs.forEach(sg => { const st = sg.start + off, tx = (sg.text||'').trim(); if(tx && !HALLU.test(tx)) r.segs.push({start:st, end:(sg.end||sg.start)+off, text:tx}); });
+  }catch(e){}
+  if(lastEnd() < d - 40) r.tailWarn = true;
+  return r;
+}
+async function transcribe(file){ const d = await audioDuration(file).catch(() => 0); return fixTail(file, await transcribe0(file), d); }
+async function transcribe0(file){
   const mode = $('asr') ? $('asr').value : 'groq';
   if(mode === 'local' || mode === 'localfast') return transcribeLocal(file, mode === 'localfast');
   if(mode === 'auto'){
@@ -763,7 +783,7 @@ async function transcribeGroq(file, force){
       throw new Error(`Бесплатный лимит расшифровки звука Groq на сейчас исчерпан (до 2 часов аудио в час и 8 часов в день на каждую из двух моделей). Можно продолжить примерно через ${h?h+' ч '+(m%60)+' мин':m+' мин'}. Разборы уже готовых звонков в истории работают.`);
     }
     language = language || d.language || '';
-    (d.segments||[{start:0,text:d.text}]).forEach(s => { const t=(s.text||'').trim(); if(t) segs.push({start:s.start+parts[i].offset, text:t}); });
+    (d.segments||[{start:0,text:d.text}]).forEach(s => { const t=(s.text||'').trim(); if(t) segs.push({start:s.start+parts[i].offset, end:(s.end!=null?s.end:s.start)+parts[i].offset, text:t}); });
   }
   return {segs, language};
 }
@@ -1013,16 +1033,16 @@ async function run(file, prefix, many){
   drop.style.pointerEvents='none';
   try{
     const t0 = Date.now();
-    const {segs, language} = await transcribe(file);
+    const tr = await transcribe(file), {segs, language} = tr;
     if(!segs.length) throw new Error('В записи не найдено речи.');
     const turns = await assignRoles(segs);
     let report = null;
     const lang = 'es'; // разбор каждого звонка — всегда сначала на испанском, русский по кнопке
     const line = $('line').value, result = $('crmres').value;
     try{ report = await analyze(turns, language, lang, line, result); }catch(e){ report = {error:e.message}; }
-    current = {id:Date.now(), operator:opName(), line, result, rolesFailed:!!turns.rolesFailed, name:file.name, date:new Date().toLocaleString('ru-RU'), language, turns, report, lang, reports:{[lang]:report}};
+    current = {id:Date.now(), operator:opName(), line, result, rolesFailed:!!turns.rolesFailed, audioDur:tr.audioDur||0, tailWarn:!!tr.tailWarn, name:file.name, date:new Date().toLocaleString('ru-RU'), language, turns, report, lang, reports:{[lang]:report}};
     saveHistory(current); if(!many) render(current);
-    status(`Готово за ${Math.round((Date.now()-t0)/1000)} сек.`, 100);
+    status(`Готово за ${Math.round((Date.now()-t0)/1000)} сек.${current.tailWarn?' ⚠️ Конец записи мог расшифроваться не полностью — проверьте последние фразы.':''}`, 100);
     return current;
   }catch(e){ status('⚠️ '+e.message, 0); if(many) return {name:file.name, report:{error:e.message}}; }
   finally{ status = _st; drop.style.pointerEvents=''; $('file').value=''; }
