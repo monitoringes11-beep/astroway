@@ -67,7 +67,7 @@ details.op summary button{font-size:12px;padding:4px 10px;font-weight:400}
 <body>
 <div class="wrap">
   <header>
-    <h1>🎧 Разбор звонков <small class="muted" style="font-weight:400">v60</small></h1>
+    <h1>🎧 Разбор звонков <small class="muted" style="font-weight:400">v61</small></h1>
     <span style="display:flex;gap:8px"><button class="primary" id="btnFolder" title="Где хранится архив на компьютере">📂 Папка архива</button><button class="primary" id="btnArchive" title="Все прошлые разборы по дням">🗂 Архив</button><button id="btnSettings">⚙️ Настройки</button></span>
   </header>
 
@@ -540,7 +540,7 @@ function aiPrompt(c){ return plainAI(aiPrompt0(c)); }
 function aiPrompt0(c){
   const line = lineOf(c), L = LINES[line], turns = c.turns || [];
   const prods = (line==='base' || line==='fiz') ? detectProducts(turns) : [];
-  const dur = c.audioDur ? Math.max(1, Math.round(c.audioDur/60)) : turns.length ? Math.max(1, Math.round(turns[turns.length-1].start/60)) : 0;
+  const dur = c.audioDur ? Math.max(1, Math.round(c.audioDur/60)) : turns.length > 2 ? Math.max(1, Math.round(turns[turns.length-1].start/60)) : 0; // по одному куску длительность не угадать
   const res = c.result==='ok' ? 'Оператор поставил этому звонку статус ПОДТВЕРЖДЕНИЕ. Проверь, правильно ли это по правилам.' : c.result==='no' ? 'Оператор поставил этому звонку статус ОТКАЗ. Проверь, правильно ли это по правилам (не должен ли быть Дубль, Перезвон и т.п.) и не слил ли оператор заказ.' : '';
   const ctx = $('context').value ? `Оператор продаёт: ${$('context').value}.` : '';
   let n = 0; const step = () => ++n + '. ';
@@ -566,7 +566,7 @@ ${[ctx, res].filter(Boolean).join('\n')}
 ${L.rules}
 ${globalFor(rulesBlock())}${rulesBlock()}${priceBlock()}
 ${prods.length ? productBlock(prods) : ''}
-${c.rolesFailed ? 'ВНИМАНИЕ: роли «Оператор/Клиент» в этой расшифровке автоматически НЕ определились (большие куски помечены одним говорящим). Раздели реплики оператора и клиента сам, по смыслу.\n' : ''}==== РАСШИФРОВКА ЗВОНКА: ${c.name || ''}${dur?`, примерно ${dur} мин`:''} ====
+${c.rolesFailed ? 'ВНИМАНИЕ: роли «Оператор/Клиент» в этой расшифровке автоматически НЕ определились (реплики без роли помечены «?», а большие куски могли попасть к одному говорящему). Раздели реплики оператора и клиента сам, по смыслу.\n' : ''}==== РАСШИФРОВКА ЗВОНКА: ${c.name || ''}${dur?`, примерно ${dur} мин`:''} ====
 ${dialogText(turns, {O:'Оператор', C:'Клиент'})}
 ==== КОНЕЦ РАСШИФРОВКИ ====${c.tailWarn ? '\n(Последние секунды записи могли не расшифроваться — если разговор обрывается, учитывай это и не делай выводов о финале звонка.)' : ''}`;
 }
@@ -809,17 +809,18 @@ async function assignRoles(segs){
         str = String(res.roles||'').toUpperCase().replace(/[^OC]/g,''); }catch(e){}
       if(str.length >= chunks[i].length*0.8) break;
     }
-    if(str.length < chunks[i].length*0.5) failed++;
-    chunks[i].forEach((n,k) => { const r = str[k] || lastR; roles[n] = r; lastR = r; });
+    const bad = str.length < chunks[i].length*0.5; if(bad) failed++;
+    chunks[i].forEach((n,k) => { const r = bad ? '?' : (str[k] || lastR); roles[n] = r; if(r !== '?') lastR = r; });
   }
   const turns = [];
-  segs.forEach((sg,i) => { const r = roles[i]==='C'?'C':'O', last = turns[turns.length-1]; if(last && last.r===r) last.t += ' ' + sg.text; else turns.push({r, t:sg.text, start:sg.start}); });
+  segs.forEach((sg,i) => { if(roles[i]==='?'){ turns.push({r:'O', u:true, t:sg.text, start:sg.start}); return; } // роли не определились: фразы не склеиваем в один кусок
+    const r = roles[i]==='C'?'C':'O', last = turns[turns.length-1]; if(last && !last.u && last.r===r) last.t += ' ' + sg.text; else turns.push({r, t:sg.text, start:sg.start}); });
   turns.rolesFailed = failed > 0;
   return turns;
 }
 
 function dialogText(turns, names){
-  return turns.map(t=>`[${fmt(t.start)}] ${t.r==='O'?names.O:names.C}: ${t.t}`).join('\n');
+  return turns.map(t=>`[${fmt(t.start)}] ${t.u ? '?' : t.r==='O'?names.O:names.C}: ${t.t}`).join('\n');
 }
 
 function rulesBlock(){
@@ -1249,7 +1250,7 @@ function render(c){
   if(c.trainee) return renderTrainee(c);
   if(c.multi) return renderSummary(c);
   $('tab-dialog').innerHTML = `<p class="muted">${esc(c.name)} · ${esc(c.date)}${c.language?' · '+esc(c.language):''}</p>` +
-    c.turns.map(x=>`<div class="turn ${x.r==='O'?'op':'cl'}"><div class="who">${x.r==='O'?t.O:t.C}<small>${fmt(x.start)}</small></div><div class="msg">${esc(x.t)}</div></div>`).join('');
+    c.turns.map(x=>`<div class="turn ${x.r==='O'?'op':'cl'}"><div class="who">${x.u?'?':x.r==='O'?t.O:t.C}<small>${fmt(x.start)}</small></div><div class="msg">${esc(x.t)}</div></div>`).join('');
   const r = c.report||{};
   if(r.long){ $('tab-report').innerHTML = aiPanel(c); return; }
   if(r.error){ $('tab-report').innerHTML = `<p class="bad">Анализ не удался: ${esc(r.error)}</p><button onclick="reanalyze()">Повторить анализ</button> <button onclick="copyForAI()">📋 Скопировать для ИИ</button>`; return; }
