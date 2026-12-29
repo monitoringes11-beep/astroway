@@ -49,7 +49,15 @@ class LocalNoticeSink implements NoticeSink {
     if (_ready) return;
     tzdata.initializeTimeZones();
     await _plugin.initialize(
-      settings: const InitializationSettings(android: AndroidInitializationSettings('ic_stat_astroway')),
+      settings: const InitializationSettings(
+        android: AndroidInitializationSettings('ic_stat_astroway'),
+        // айфон: разрешение спрашиваем сами в askPermission, не при запуске
+        iOS: DarwinInitializationSettings(
+          requestAlertPermission: false,
+          requestBadgePermission: false,
+          requestSoundPermission: false,
+        ),
+      ),
     );
     _ready = true;
   }
@@ -60,6 +68,8 @@ class LocalNoticeSink implements NoticeSink {
   @override
   Future<bool> askPermission() async {
     await _init();
+    final ios = _plugin.resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>();
+    if (ios != null) return await ios.requestPermissions(alert: true, sound: true) ?? false;
     return await _android?.requestNotificationsPermission() ?? false;
   }
 
@@ -88,6 +98,7 @@ class LocalNoticeSink implements NoticeSink {
             styleInformation: BigTextStyleInformation(n.body),
             color: const Color(0xFFF3C96B),
           ),
+          iOS: const DarwinNotificationDetails(),
         ),
         // неточный будильник: не нужно особое разрешение, Android может сдвинуть на несколько минут
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
@@ -96,9 +107,17 @@ class LocalNoticeSink implements NoticeSink {
   }
 }
 
+class _NoNoticeSink implements NoticeSink {
+  @override
+  Future<void> replaceAll(List<PlannedNotice> plan) async {}
+  @override
+  Future<bool> askPermission() async => false;
+}
+
 /// Пересобирает план уведомлений: при запуске, смене профиля, тона и настроек.
 class Notifier {
-  static NoticeSink sink = LocalNoticeSink();
+  // веб-версия (айфон по ссылке): напоминаний по расписанию нет
+  static NoticeSink sink = kIsWeb ? _NoNoticeSink() : LocalNoticeSink();
   static Future<void> _queue = Future.value();
   static const _askedKey = 'astroway-notify-asked';
 

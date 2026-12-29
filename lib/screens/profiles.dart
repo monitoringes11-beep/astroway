@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -183,7 +184,8 @@ class ProfileMenu extends StatelessWidget {
         PopupMenuItem(enabled: false, child: Text(e?.profile.name ?? '')),
         PopupMenuItem(value: 'pin', child: Text(e?.pinHash == null ? 'Поставить код входа' : 'Сменить код входа')),
         if (e?.pinHash != null) const PopupMenuItem(value: 'nopin', child: Text('Убрать код входа')),
-        const PopupMenuItem(value: 'notify', child: Text('Уведомления')),
+        // в веб-версии (айфон по ссылке) напоминаний по расписанию нет
+        if (!kIsWeb) const PopupMenuItem(value: 'notify', child: Text('Уведомления')),
         const PopupMenuItem(value: 'privacy', child: Text('Конфиденциальность')),
         const PopupMenuItem(value: 'logout', child: Text('Выйти и сменить профиль')),
       ],

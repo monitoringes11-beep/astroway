@@ -1,0 +1,24 @@
+name: Проверка сборки для iPhone
+
+# Только ручной запуск (Actions → «Проверка сборки для iPhone» → Run workflow).
+# Собирает iOS-версию без подписи, чтобы проверить, что проект собирается.
+# В App Store ничего не отправляет: для этого нужен аккаунт Apple Developer.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build ios --release --no-codesign --dart-define=FEEDBACK_URL=${{ vars.FEEDBACK_URL }}

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb, Uint8List;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -28,6 +29,7 @@ class _PalmScreenState extends State<PalmScreen> {
   final Map<String, String> _answers = {};
   bool? _squarePalm, _shortFingers;
   File? _photo;
+  Uint8List? _webPhoto; // веб-версия: фото только в памяти, файлов нет
   bool _noSave = true;
   bool _savedToDiary = false;
 
@@ -42,6 +44,7 @@ class _PalmScreenState extends State<PalmScreen> {
       _photo?.deleteSync();
     } catch (_) {}
     _photo = null;
+    _webPhoto = null;
   }
 
   Future<void> _pick(ImageSource src) async {
@@ -57,6 +60,12 @@ class _PalmScreenState extends State<PalmScreen> {
       return;
     }
     if (x == null) return;
+    if (kIsWeb) {
+      final bytes = await x.readAsBytes();
+      if (!mounted) return;
+      setState(() => _webPhoto = bytes);
+      return;
+    }
     final path = x.path;
     if (!mounted) {
       try {
@@ -357,14 +366,16 @@ class _PalmScreenState extends State<PalmScreen> {
         ],
       ),
     ),
-    if (_photo != null) ...[
+    if (_photo != null || _webPhoto != null) ...[
       const SizedBox(height: 16),
       ClipRRect(
         borderRadius: BorderRadius.circular(16),
         child: Stack(
           alignment: Alignment.center,
           children: [
-            Image.file(_photo!, height: 330, width: double.infinity, fit: BoxFit.cover),
+            _webPhoto != null
+                ? Image.memory(_webPhoto!, height: 330, width: double.infinity, fit: BoxFit.cover)
+                : Image.file(_photo!, height: 330, width: double.infinity, fit: BoxFit.cover),
             PalmScheme(
               selected: _line,
               done: _answers.keys.toSet(),
