@@ -36,7 +36,8 @@ setInterval(() => {
 }, 600_000).unref();
 
 function reply(res, code) {
-  res.writeHead(code, { 'Content-Type': 'application/json' });
+  // CORS: веб-версия (айфон по ссылке) может прочитать ответ
+  res.writeHead(code, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
   res.end(JSON.stringify({ ok: code === 200 }));
 }
 

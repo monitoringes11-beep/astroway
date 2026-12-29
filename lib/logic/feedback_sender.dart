@@ -1,7 +1,8 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'net/post_json.dart';
 
 /// Отправка отзывов из приложения на сервер обратной связи владельца
 /// (сервер уже пересылает их в Telegram: см. server/feedback_proxy.js).
@@ -35,19 +36,7 @@ class FeedbackSender {
 
   static Future<bool> _post(Map<String, String> fields) async {
     if (!configured) return false;
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
-    try {
-      final req = await client.postUrl(Uri.parse(_endpoint));
-      req.headers.contentType = ContentType.json;
-      req.add(utf8.encode(jsonEncode({'text': messageText(fields)})));
-      final res = await req.close().timeout(const Duration(seconds: 20));
-      await res.drain<void>();
-      return res.statusCode >= 200 && res.statusCode < 300;
-    } catch (_) {
-      return false;
-    } finally {
-      client.close(force: true);
-    }
+    return postJson(_endpoint, {'text': messageText(fields)});
   }
 
   /// Отправляет отзыв. Если не вышло, кладёт в очередь и возвращает false.

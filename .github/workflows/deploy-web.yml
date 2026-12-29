@@ -1,0 +1,48 @@
+name: Веб-версия для айфона
+
+# Собирает AstroWay для браузера и выкладывает на GitHub Pages:
+# https://monitoringes11-beep.github.io/astroway/
+# На айфоне: открыть ссылку в Safari → «Поделиться» → «На экран Домой».
+# Android-сборку (build-apk.yml) и Google Play этот файл не трогает.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      # Только адрес сервера отзывов (не секрет). Ключ Telegram-бота в веб-версию не попадает.
+      # --no-web-resources-cdn: движок лежит рядом с сайтом, без загрузки с серверов Google.
+      - run: flutter build web --release --base-href /astroway/ --no-web-resources-cdn --no-wasm-dry-run --dart-define=FEEDBACK_URL=${{ vars.FEEDBACK_URL }}
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
